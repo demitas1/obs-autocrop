@@ -29,7 +29,9 @@
 ```sh
 .venv/bin/pip install -e '.[dev,gui]'
 .venv/bin/pytest
-.venv/bin/obs-autocrop devices list [--snippet]|devices controls|markers generate --size-mm N|obs inspect|obs status   # Phase 2 の CLI（段階 2-2 まで）
+.venv/bin/obs-autocrop devices list [--snippet]|devices controls|markers generate --size-mm N|obs inspect|obs status   # Phase 2 の CLI（読み取り）
+.venv/bin/obs-autocrop measure [--runs N] [--label X]   # 計測（OBS 終了中）。結果は ~/.local/state/obs-autocrop/
+.venv/bin/obs-autocrop apply|verify [--mode bbox|perspective]|layout [--anchor A]|perspective status|install|reinstall|on|off|remove|restore [FILE|--list]   # OBS 起動中。変更系は確認あり（--yes で省略）
 .venv/bin/python experiments/e0_inspect.py   # 実環境の検査（読み取り専用）
 .venv/bin/python experiments/e1_websocket.py status|probe --yes|live --yes   # websocket（probe/live は OBS を一時変更）
 .venv/bin/python experiments/e2_scene_file.py inspect|set-device --mode M [--write]|restore BACKUP [--write]|verify   # シーンファイル
@@ -49,10 +51,10 @@ python3 tools/rtmp_sink.py analyze FILE              # 映像ファイルのタ�
 手動で一連の流れ（計測 → クロップ適用 → 自動配置）を試す手順は `docs/manual-test.md`。
 
 ## 現状のメモ（2026-11-15）
-- Phase 1（E0〜E4、射影補正の基礎技術確認 P0〜P3）完了。シーンアイテムの自動配置（PLAN.md 14章）も実装済み。射影補正の作業ブランチ `work/perspective`（旧名 `perspective`）は main にマージ済み。リポジトリは GitHub（`origin` = `demitas1/obs-autocrop`、公開）にもある。次は Phase 2。設計は docs/DESIGN_phase2.md（2026-11-23）で、段階 2-1（`app/settings`・`store`・`errors`・`interaction`、`AppPaths`）完了。2-2（`cli/` の骨組みと読み取り専用のコマンド）完了。次は 2-3（`ObsSession` の適用・復元、`Measurer`・`Applier`・`Verifier`、コマンド measure / apply / verify / layout / perspective / restore）。作業ブランチは `work/phase2`。
+- Phase 1（E0〜E4、射影補正の基礎技術確認 P0〜P3）完了。シーンアイテムの自動配置（PLAN.md 14章）も実装済み。射影補正の作業ブランチ `work/perspective`（旧名 `perspective`）は main にマージ済み。リポジトリは GitHub（`origin` = `demitas1/obs-autocrop`、公開）にもある。次は Phase 2。設計は docs/DESIGN_phase2.md（2026-11-23）で、段階 2-1（`app/settings`・`store`・`errors`・`interaction`、`AppPaths`）完了。2-2（`cli/` の骨組みと読み取り専用のコマンド）完了。2-3（`ObsSession` の適用・復元、`Measurer`・`Applier`・`Verifier`、コマンド measure / apply / verify / layout / perspective / restore）完了（実機確認済み）。次は 2-4（`Launcher`、`RunFlow`、コマンド run）。作業ブランチは `work/phase2`。
 - obs-shaderfilter 2.6.1 を `~/.config/obs-studio/plugins/` に導入済み。カメラのソースのフィルタは `[0] Perspective`（`shader_filter`、v1）→ `[1] Crop/Pad` → `[2] Color Correction`（彩度 −0.34）。
 - シーン `Scene` の構成（2026-11-16 ユーザー変更）: 下から `Image: bg: test 1`（背景画像、2 倍、(0,0)）、`Video Capture Device (V4L2)`（左上基準、(0,0)-(2796,2160)）。以前のテスト用の `Image` ソースは削除済み（`p0_shaderfilter.py` は `--source` 必須に変更）。
-- OBS は台形補正を適用した状態（ユーザーの手動テスト、スケッチブック）: Perspective に行列が有効、Crop/Pad は R（x=760 y=64 w=2110 h=1630、`relative=false`）。適用前の状態は `experiments/out/p3-before-20261115-171053.json`（`p3_perspective.py restore` で戻せる）。最新の結果は `experiments/out/p3-log.jsonl`。
+- OBS は台形補正を適用した状態（2026-11-23、CLI の `apply`）: Perspective に行列が有効、Crop/Pad は R（x=754 y=64 w=2141 h=1527）、配置は top-center（(406,0)-(3434,2160)）。状態ファイルは `~/.local/state/obs-autocrop/`（`obs-autocrop restore --list` でスナップショット一覧）。
 - `config.toml` の `[perspective]` は `aspect_source = "markers"`。`target_mm = [250, 174]` は 1 回目の P3 の板の寸法で、今の対象面とは違う（照合の警告が出る。更新か削除）。
 - カメラのフォーカスはオートのまま。計測時と OBS の使用時でピントが変わると像の大きさが 0.2〜0.3% 変わり、`verify` の四隅が数 px 外側にずれる（PLAN.md 13章・7.3）。±1px が必要ならフォーカスを固定する。
 - 未決定事項:

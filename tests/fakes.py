@@ -2,10 +2,13 @@
 
 from __future__ import annotations
 
+import io
 from dataclasses import dataclass, field
 from pathlib import Path
 
+import cv2
 import numpy as np
+from PIL import Image
 
 from obs_autocrop.models import CameraInfo, CameraNotFound, ResolvedCamera
 from obs_autocrop.obsctl.shader_filter import load_shader
@@ -13,7 +16,7 @@ from obs_autocrop.obsctl.ws_client import FilterInfo, SceneItemRef
 from obs_autocrop.platforms import Platform
 from obs_autocrop.platforms.linux.app_paths import LinuxAppPaths
 from obs_autocrop.platforms.linux.v4l2_source import V4L2SourceAdapter
-from obs_autocrop.vision.homography import matrix_settings
+from obs_autocrop.vision.homography import MATRIX_KEYS, matrix_settings, warp_like_shader
 
 CAM = "Video Capture Device (V4L2)"
 
@@ -22,8 +25,11 @@ class FakeObs:
     """ObsWs の偽物。フィルタ・シーンアイテム・出力の状態を持つ。"""
 
     def __init__(self, source=CAM, size=(3840, 2160), canvas=(3840, 2160), studio=True,
-                 perspective_matrix=None, crop=None):
+                 perspective_matrix=None, crop=None, frame=None, device_id="/dev/video0"):
+        """frame: カメラの映像（BGR）。screenshot は射影補正とクロップを適用した画像を返す。"""
         self.source, self.raw_size, self.canvas, self.studio = source, size, canvas, studio
+        self.frame, self.device_id = frame, device_id
+        self.transitions = 0
         self.filters: list[dict] = []
         if perspective_matrix is not None:
             self.filters.append(dict(name="Perspective", kind="shader_filter", enabled=True,
@@ -87,6 +93,61 @@ class FakeObs:
         return {"rec_active": self.recording, "stream_active": self.streaming}
 
 
+    # ---- 2-3: 変更系（FakeObs の状態を変える）
+
+    def get_input_settings(self, source):
+        return {"inputSettings": {"device_id": self.device_id}}
+
+    def set_filter_settings(self, source, name, settings, overlay=True):
+        f = self._get(name)
+        f["settings"] = {**f["settings"], **settings} if overlay else dict(settings)
+        self.calls.append(("settings", name))
+
+    def set_filter_enabled(self, source, name, enabled):
+        self._get(name)["enabled"] = enabled
+        self.calls.append(("enabled", name, enabled))
+
+    def set_crop(self, source, name, rect):
+        self.set_filter_settings(source, name, rect.to_filter_settings())
+
+    def create_filter(self, source, name, kind, settings=None):
+        self.filters.append(dict(name=name, kind=kind, enabled=True, settings=dict(settings or {})))
+
+    def set_filter_index(self, source, name, index):
+        f = self._get(name)
+        self.filters.remove(f)
+        self.filters.insert(index, f)
+
+    def remove_filter(self, source, name):
+        self.filters = [f for f in self.filters if f["name"] != name]
+
+    def set_item_transform(self, ref, transform):
+        self.transform.update(transform)
+
+    def trigger_studio_transition(self):
+        self.transitions += 1
+
+    def render(self) -> np.ndarray:
+        """フィルタを適用したソースの映像（BGR）。"""
+        img = self.frame
+        p = next((f for f in self.filters if f["name"] == "Perspective"), None)
+        if p is not None and p["enabled"]:
+            m = np.array([p["settings"][k] for k in MATRIX_KEYS], float).reshape(3, 3)
+            img, _ = warp_like_shader(img, m)
+        c = self._get("Crop/Pad")
+        if c["enabled"]:
+            x, y = c["settings"].get("left", 0), c["settings"].get("top", 0)
+            w, h = self.get_source_size(self.source)
+            img = img[y:y + h, x:x + w]
+        return img
+
+    def screenshot(self, source, width=None, fmt="png"):
+        rgb = cv2.cvtColor(self.render(), cv2.COLOR_BGR2RGB)
+        buf = io.BytesIO()
+        Image.fromarray(rgb).save(buf, format="PNG")
+        return buf.getvalue()
+
+
 @dataclass
 class FakeLocator:
     cameras: list[CameraInfo] = field(default_factory=lambda: [CameraInfo(
@@ -143,6 +204,13 @@ class FakeObsPaths:
         return self.collection
 
 
+class SameNodeAdapter(V4L2SourceAdapter):
+    """same_device を文字列の比較にする（テストでは /dev/video0 の実体がない）。"""
+
+    def same_device(self, device_ref, node):
+        return device_ref == node
+
+
 @dataclass
 class FakeProcess:
     running: bool = False
@@ -151,10 +219,11 @@ class FakeProcess:
         return self.running
 
 
-def fake_platform(tmp_path: Path, collection: Path | None = None, running: bool = False) -> Platform:
+def fake_platform(tmp_path: Path, collection: Path | None = None, running: bool = False, frame=None) -> Platform:
     return Platform(camera_locator=FakeLocator(), obs_paths=FakeObsPaths(collection or tmp_path / "scene.json"),
-                    obs_process=FakeProcess(running), source_adapter=V4L2SourceAdapter(),
-                    capture_backend=None, camera_controls=FakeControls(),
+                    obs_process=FakeProcess(running), source_adapter=SameNodeAdapter(),
+                    capture_backend=FakeCaptureBackend(frame) if frame is not None else None,
+                    camera_controls=FakeControls(),
                     app_paths=LinuxAppPaths(tmp_path / "state"))
 
 
@@ -163,10 +232,19 @@ CONFIG_TOML = """
 source_name = "Video Capture Device (V4L2)"
 [camera]
 by_id = "usb-cam-video-index0"
+[camera.format]
+width = 1920
+height = 1080
 [camera.controls]
 zoom_absolute = 0
+[measure]
+warmup_frames = 0
+measure_frames = 3
+min_valid = 1
 [perspective]
 enabled = true
+[layout]
+anchor = "top-center"
 """
 
 
@@ -174,3 +252,42 @@ def write_config(tmp_path: Path, text: str = CONFIG_TOML) -> Path:
     p = tmp_path / "config.toml"
     p.write_text(text)
     return p
+
+class FakeCap:
+    def __init__(self, frame, fourcc="MJPG"):
+        h, w = frame.shape[:2]
+        self.frame = frame
+        self.props = {cv2.CAP_PROP_FRAME_WIDTH: w, cv2.CAP_PROP_FRAME_HEIGHT: h,
+                      cv2.CAP_PROP_FOURCC: float(cv2.VideoWriter_fourcc(*fourcc))}
+
+    def isOpened(self):
+        return True
+
+    def set(self, k, v):
+        return True
+
+    def get(self, k):
+        return self.props.get(k, 0.0)
+
+    def read(self):
+        return True, self.frame.copy()
+
+    def release(self):
+        pass
+
+
+@dataclass
+class FakeCaptureBackend:
+    frame: np.ndarray
+    opened: int = 0
+
+    def open(self, node):
+        self.opened += 1
+        return FakeCap(self.frame)
+
+
+def synthetic_frame(name="keystone", target_mm=(600, 340), noise=2.0):
+    """射影で歪ませた対象面とマーカーの合成画像（1920×1080、test_homography と同じ）。"""
+    from test_homography import TRAPEZOIDS, make_plane, project
+    plane, pc = make_plane(target_mm=target_mm)
+    return project(plane, pc, np.array(TRAPEZOIDS[name], float), noise=noise)

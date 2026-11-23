@@ -11,10 +11,13 @@ from typing import Callable
 
 import numpy as np
 
-from obs_autocrop.app.errors import ConfigError
+from obs_autocrop.app.apply import Applier
+from obs_autocrop.app.errors import Cancelled, ConfigError, ExitCode
+from obs_autocrop.app.measure import Measurer
+from obs_autocrop.app.verify import Verifier
 from obs_autocrop.app.session import ObsSession, connect, crop_from_filter
-from obs_autocrop.app.settings import AppConfig
-from obs_autocrop.app.store import StateStore
+from obs_autocrop.app.settings import AppConfig, CropMode
+from obs_autocrop.app.store import StateStore, StoreError
 from obs_autocrop.cli import render
 from obs_autocrop.cli.console import ConsoleInteraction
 from obs_autocrop.models import CameraError
@@ -35,6 +38,7 @@ class Context:
     verbose: bool = False
     platform_override: object | None = None
     connect_override: Callable | None = None
+    settle_s: float = 0.5
     _cfg: AppConfig | None = field(default=None, repr=False)
     _platform: object | None = field(default=None, repr=False)
 
@@ -217,4 +221,123 @@ def obs_status(ctx: Context, args) -> int:
     with ctx.connect() as ws:
         st = ObsSession(cfg, ws).status()
     ctx.ui.info(render.status(st, cfg.mode.value, cfg.layout.anchor))
+    return 0
+
+
+# ---------------------------------------------------------------- 2-3: 計測・適用・確認
+
+def _session(ctx: Context, ws) -> ObsSession:
+    return ObsSession(ctx.cfg(), ws, source_adapter=ctx.platform().source_adapter, settle_s=ctx.settle_s)
+
+
+def _mode(ctx: Context, args) -> CropMode:
+    return CropMode(args.mode) if getattr(args, "mode", None) else ctx.cfg().mode
+
+
+def _confirm(ctx: Context, question: str) -> None:
+    if not ctx.ui.confirm(question, default=False):
+        raise Cancelled("中止しました")
+
+
+def _transition(args) -> bool | None:
+    return {"yes": True, "no": False, None: None}[getattr(args, "transition", None)]
+
+
+def measure(ctx: Context, args) -> int:
+    res = Measurer(ctx.cfg(), ctx.platform(), ctx.store(), ctx.ui).measure(args.runs, args.label)
+    ctx.ui.info(render.measurement(res))
+    if res.repeatability and not res.repeatability["within_1px"]:
+        return int(ExitCode.FAILED)
+    return 0
+
+
+def apply(ctx: Context, args) -> int:
+    cfg, store = ctx.cfg(), ctx.store()
+    rec = store.load_measurement(args.src)
+    mode = _mode(ctx, args)
+    ctx.ui.info(f"計測結果 {rec.timestamp}{'（' + rec.label + '）' if rec.label else ''} を {mode.value} で適用します")
+    _confirm(ctx, "OBS の射影補正・クロップ・配置を変更します（適用前の状態は保存し、restore で戻せます）。"
+                  "整合チェックで Crop/Pad を一瞬外します。続けますか")
+    with ctx.connect() as ws:
+        res = Applier(cfg, _session(ctx, ws), store, ctx.ui).apply(
+            rec, mode, layout=cfg.layout.enabled and not args.no_layout, anchor=args.anchor,
+            transition=_transition(args), force=args.force)
+    ctx.ui.info(render.apply_result(res))
+    return 0 if res.size_ok else int(ExitCode.FAILED)
+
+
+def verify(ctx: Context, args) -> int:
+    cfg, store = ctx.cfg(), ctx.store()
+    rec = store.load_measurement(args.src)
+    mode = _mode(ctx, args)
+    _confirm(ctx, "Crop/Pad を数秒外して原寸で撮影します（その間、出力にクロップ前の映像が映ります）。続けますか")
+    with ctx.connect() as ws:
+        res = Verifier(cfg, _session(ctx, ws), store).verify(rec, mode, args.tol, args.scale_tol, args.residual_tol)
+    ctx.ui.info(render.verify_result(res))
+    return 0 if res.ok else int(ExitCode.FAILED)
+
+
+def layout(ctx: Context, args) -> int:
+    cfg = ctx.cfg()
+    anchor = args.anchor or cfg.layout.anchor
+    _confirm(ctx, f"カメラのシーンアイテムを {anchor} で配置し直します。続けますか")
+    with ctx.connect() as ws:
+        session = _session(ctx, ws)
+        snap = ctx.store().save_snapshot(session.snapshot())
+        lo = session.layout(anchor, Applier(cfg, session, ctx.store(), ctx.ui).decide_transition(_transition(args)))
+    ctx.ui.info(f"配置（{anchor}）: {render.box(lo.box)}"
+                + ("" if not lo.studio_mode else ("（トランジション済み）" if lo.transitioned else
+                                                  "（Studio モード: プレビューのみ。プログラムへはトランジション）")))
+    ctx.ui.info(f"配置前の状態: {snap}（restore で戻せます）")
+    return 0
+
+
+def perspective(ctx: Context, args) -> int:
+    cfg = ctx.cfg()
+    action = args.action
+    if action != "status":
+        what = {"install": "カメラのソースの先頭に射影補正のフィルタを追加します（単位行列＝素通し。シーンコレクションが変わります）",
+                "reinstall": "射影補正のフィルタを作り直します（行列と有効状態は引き継ぎます）",
+                "on": "射影補正を有効にします", "off": "射影補正を無効にします",
+                "remove": "射影補正のフィルタを削除します（シーンコレクションが変わります）"}[action]
+        _confirm(ctx, what + "。続けますか")
+    with ctx.connect() as ws:
+        pf = _session(ctx, ws).perspective
+        if action == "install":
+            pf.install(enabled=True, outside_black=cfg.perspective.outside_black)
+        elif action == "reinstall":
+            pf.reinstall()
+        elif action in ("on", "off"):
+            pf.require_ready() if action == "on" else None
+            pf.set_enabled(action == "on")
+        elif action == "remove":
+            pf.remove()
+        st = pf.status() if action != "remove" else None
+    if st is None:
+        ctx.ui.info("削除しました")
+    elif not st.exists:
+        ctx.ui.info(f"射影補正のフィルタ {pf.name!r} はありません（perspective install で追加）")
+    else:
+        ident = st.matrix is not None and bool(np.allclose(st.matrix, np.eye(3), atol=1e-9))
+        ctx.ui.info(f"{pf.name!r}: {'有効' if st.enabled else '無効'}  位置 {st.index}  シェーダー {st.version}"
+                    f"（リポジトリ {st.expected_version}{'' if st.up_to_date else '、古い: reinstall'}）  行列: "
+                    f"{'単位行列（素通し）' if ident else '補正中'}" + (f"  エラー: {st.last_error}" if st.last_error else ""))
+    return 0
+
+
+def restore(ctx: Context, args) -> int:
+    store = ctx.store()
+    if args.list:
+        for p in store.snapshots()[:20]:
+            ctx.ui.info(str(p))
+        return 0
+    path = args.file or (store.snapshots() or [None])[0]
+    if path is None:
+        raise StoreError("スナップショットがありません")
+    snap = store.load_snapshot(path)
+    _confirm(ctx, f"{path}（{snap.timestamp}）の状態に戻します。続けますか")
+    with ctx.connect() as ws:
+        done = _session(ctx, ws).restore(snap)
+    ctx.ui.info("戻しました: " + "、".join(done))
+    store.log({"cmd": "restore", "snapshot": str(path), "done": done})
     return 0

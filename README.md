@@ -24,7 +24,15 @@ obs-autocrop devices controls              # V4L2 コントロール（[camera.c
 obs-autocrop markers generate --size-mm 30 # 印刷用のマーカー（既定の出力先は ~/.local/state/obs-autocrop/markers/）
 obs-autocrop obs inspect                   # シーンコレクションのファイルを読んで表示（OBS 停止中でも可）
 obs-autocrop obs status                    # 起動中の OBS の状態（フィルタ・クロップ・射影補正・配置）
+obs-autocrop measure [--runs N]            # 計測（OBS 終了中）。外接矩形と台形補正の R・行列を保存
+obs-autocrop apply [--mode bbox|perspective] [--anchor A] [--transition]   # 適用（OBS 起動中）。適用前の状態を保存
+obs-autocrop verify                        # 補正後の映像で再検出して判定（OK / OK_SCALED / NG）
+obs-autocrop layout [--anchor A]           # 配置だけ
+obs-autocrop perspective status|install|reinstall|on|off|remove   # 射影補正のフィルタの管理
+obs-autocrop restore [FILE | --list]       # 適用前の状態に戻す（省略時は最新）
 ```
+
+OBS を変更するコマンドは実行前に確認する（`--yes` で省略）。状態ファイルは `~/.local/state/obs-autocrop/`（最新の計測結果、履歴、スナップショット、画像、`log.jsonl`）。
 
 終了コード: 0 正常、1 判定 NG、2 設定、3 OBS の状態、4 整合チェック、5 カメラ・計測、6 中止（docs/DESIGN_phase2.md 3.5）。
 

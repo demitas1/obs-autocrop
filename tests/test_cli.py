@@ -86,7 +86,7 @@ def test_obs_status_with_fake_obs(tmp_path):
     assert "順序のチェック: OK" in out and "補正中" in out
     assert "x=760 y=64 w=2110 h=1630" in out
     assert "(522, 0)–(3318, 2160)" in out          # 現在の表示範囲（top-center で配置済み）
-    assert "違う" in out                          # config の anchor（既定 top-left）とは違う
+    assert "→ 一致" in out                        # config の anchor（top-center）と一致
 
 
 def test_config_error_exit_code(tmp_path):

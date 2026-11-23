@@ -172,8 +172,9 @@ class LayoutConfig:
 
 @dataclass(frozen=True)
 class VerifyConfig:
-    tol: float = 1.0          # 四隅の許容差（px）
+    tol: float = 1.0          # 四隅の許容差（px）。これ以内なら OK
     scale_tol: float = 0.005  # 一様な倍率差の許容（オートフォーカス。docs/DESIGN_phase2.md 6.1）
+    residual_tol: float = 2.0  # 倍率差を除いた残差の許容（px）。OK_SCALED の条件
 
 
 @dataclass(frozen=True)
@@ -309,7 +310,8 @@ class AppConfig:
         lay = section("layout")
         layout = LayoutConfig(lay.get("enabled", True, bool), lay.get("anchor", "top-left", str, choices=ANCHORS))
         v = section("verify")
-        verify = VerifyConfig(v.get("tol", 1.0, float, min_value=0), v.get("scale_tol", 0.005, float, min_value=0))
+        verify = VerifyConfig(v.get("tol", 1.0, float, min_value=0), v.get("scale_tol", 0.005, float, min_value=0),
+                              v.get("residual_tol", 2.0, float, min_value=0))
         a = section("app")
         state_dir = a.get("state_dir", "", str)
 

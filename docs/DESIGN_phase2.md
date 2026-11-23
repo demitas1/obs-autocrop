@@ -319,10 +319,15 @@ P3 の手動テストで、計測時（OpenCV）と OBS の使用時でピント
 | 判定 | 条件（既定値） | 意味 |
 |---|---|---|
 | `OK` | `max |D − E| ≤ tol`（1px） | そのまま一致 |
-| `OK_SCALED` | `r ≤ tol` かつ `|s − 1| ≤ scale_tol`（0.5%）かつ `|t| ≤ tol` | 形は一致。オートフォーカスなどによる倍率差（`s` を表示する） |
+| `OK_SCALED` | `r ≤ residual_tol`（2px）かつ `|s − 1| ≤ scale_tol`（0.5%）かつ `|t| ≤ residual_tol + |s − 1| × 対角線/2` | 形は一致。オートフォーカスなどによる倍率差（`s` を表示する） |
 | `NG` | それ以外 | 形がずれている（計測し直し・設置の確認） |
 
-`tol` と `scale_tol` は `[verify]` セクション（新設）と `--tol`・`--scale-tol` で変えられる。P3 の手動テストの値（残差 1px 未満、倍率 1.00244、中心のずれ 1px 未満）は `OK_SCALED` になる。
+`tol`・`scale_tol`・`residual_tol` は `[verify]` セクション（新設）と `--tol`・`--scale-tol`・`--residual-tol` で変えられる。
+
+- **2026-11-23 実機で変更**: オートフォーカスでは倍率だけでなくレンズ歪みもわずかに変わり、倍率を除いた残差が 1.3〜1.7px 残った（中心から遠い角ほど大きく、撮るたびに形が変わる）。当初は残差も `tol`（1px）で判定していたが、`OK_SCALED` の残差は別の `residual_tol`（既定 2px）とした（ユーザー判断）。
+- 平行移動の許容: 倍率が変わるときのズームの中心は光軸で、四隅の中心と一致しないため、見かけの平行移動が倍率差に比例して出る。許容を `residual_tol + |s − 1| × フレームの対角線の半分` とする。
+- P3 の手動テストの値（倍率 1.00244）と 2026-11-23 の実機の値（残差 1.6px）はどちらも `OK_SCALED` になる（単体テスト）。
+- 出力には角ごとのずれも表示する。
 
 ### 6.2 フォーマットとシーンファイル（PLAN.md 9.1）
 
@@ -353,7 +358,7 @@ P3 の手動テストで、計測時（OpenCV）と OBS の使用時でピント
 |---|---|---|
 | 2-1（**完了** 2026-11-23） | `app/settings`、`app/store`、`AppPaths`、`app/errors`、`app/interaction` | 単体テスト（35 件） |
 | 2-2（**完了** 2026-11-23） | `cli/` の骨組みと読み取り専用のコマンド（`devices`、`markers`、`obs inspect`、`obs status`）。`app/session` の接続と `status()`（読み取り）もここで実装 | 単体テスト（12 件、`tests/fakes.py`）、実機で表示 |
-| 2-3 | `app/session`、`Measurer`、`Applier`、`Verifier`、コマンド `measure` / `apply` / `verify` / `layout` / `perspective` / `restore` | 偽物での通しのテスト、実機 |
+| 2-3（**完了** 2026-11-23） | `app/session`、`Measurer`、`Applier`、`Verifier`、コマンド `measure` / `apply` / `verify` / `layout` / `perspective` / `restore` | 偽物での通しのテスト（13 件。`FakeObs` はフィルタの状態に応じた画像を返す）、実機 |
 | 2-4 | `Launcher`、`RunFlow`、コマンド `run` | 偽物でのテスト、実機（OBS の起動はユーザーの確認後） |
 | 2-5 | `AdjustSession`、コマンド `adjust` | 単体テスト、実機 |
 | 2-6 | `docs/manual-test.md` を CLI で書き直し、README・PLAN.md を更新 | 手動テスト |
