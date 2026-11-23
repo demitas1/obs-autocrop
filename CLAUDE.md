@@ -48,7 +48,7 @@ python3 tools/rtmp_sink.py analyze FILE              # 映像ファイルのタ�
 手動で一連の流れ（計測 → クロップ適用 → 自動配置）を試す手順は `docs/manual-test.md`。
 
 ## 現状のメモ（2026-11-15）
-- Phase 1（E0〜E4、射影補正の基礎技術確認 P0〜P3）完了。シーンアイテムの自動配置（PLAN.md 14章）も実装済み。射影補正の作業ブランチ `work/perspective`（旧名 `perspective`）は main にマージ済み。リポジトリは GitHub（`origin` = `demitas1/obs-autocrop`、公開）にもある。次は Phase 2。設計は docs/DESIGN_phase2.md（2026-11-23）で、実装は段階 2-1（`app/settings`・`store`・`errors`・`interaction`、`AppPaths`）から。
+- Phase 1（E0〜E4、射影補正の基礎技術確認 P0〜P3）完了。シーンアイテムの自動配置（PLAN.md 14章）も実装済み。射影補正の作業ブランチ `work/perspective`（旧名 `perspective`）は main にマージ済み。リポジトリは GitHub（`origin` = `demitas1/obs-autocrop`、公開）にもある。次は Phase 2。設計は docs/DESIGN_phase2.md（2026-11-23）で、段階 2-1（`app/settings`・`store`・`errors`・`interaction`、`AppPaths`）完了。次は 2-2（`cli/` の骨組みと読み取り専用のコマンド）。作業ブランチは `work/phase2`。
 - obs-shaderfilter 2.6.1 を `~/.config/obs-studio/plugins/` に導入済み。カメラのソースのフィルタは `[0] Perspective`（`shader_filter`、v1）→ `[1] Crop/Pad` → `[2] Color Correction`（彩度 −0.34）。
 - シーン `Scene` の構成（2026-11-16 ユーザー変更）: 下から `Image: bg: test 1`（背景画像、2 倍、(0,0)）、`Video Capture Device (V4L2)`（左上基準、(0,0)-(2796,2160)）。以前のテスト用の `Image` ソースは削除済み（`p0_shaderfilter.py` は `--source` 必須に変更）。
 - OBS は台形補正を適用した状態（ユーザーの手動テスト、スケッチブック）: Perspective に行列が有効、Crop/Pad は R（x=760 y=64 w=2110 h=1630、`relative=false`）。適用前の状態は `experiments/out/p3-before-20261115-171053.json`（`p3_perspective.py restore` で戻せる）。最新の結果は `experiments/out/p3-log.jsonl`。

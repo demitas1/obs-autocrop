@@ -8,7 +8,7 @@ from __future__ import annotations
 import sys
 from dataclasses import dataclass
 
-from obs_autocrop.platforms.base import (CameraControls, CameraLocator, CaptureBackend,
+from obs_autocrop.platforms.base import (AppPaths, CameraControls, CameraLocator, CaptureBackend,
                                          CaptureSourceAdapter, ObsPaths, ObsProcess)
 
 
@@ -24,6 +24,7 @@ class Platform:
     source_adapter: CaptureSourceAdapter
     capture_backend: CaptureBackend
     camera_controls: CameraControls
+    app_paths: AppPaths
 
 
 def get_platform(config: dict | None = None) -> Platform:
@@ -32,6 +33,7 @@ def get_platform(config: dict | None = None) -> Platform:
     flavor = config.get("platform", {}).get("obs_flavor", "native")
     config_dir = config.get("obs", {}).get("config_dir") or None
     if sys.platform.startswith("linux"):
+        from obs_autocrop.platforms.linux.app_paths import LinuxAppPaths
         from obs_autocrop.platforms.linux.camera import LinuxCameraLocator
         from obs_autocrop.platforms.linux.capture import LinuxCaptureBackend
         from obs_autocrop.platforms.linux.controls import LinuxCameraControls
@@ -46,5 +48,6 @@ def get_platform(config: dict | None = None) -> Platform:
             source_adapter=V4L2SourceAdapter(),
             capture_backend=LinuxCaptureBackend(),
             camera_controls=LinuxCameraControls(),
+            app_paths=LinuxAppPaths(config.get("app", {}).get("state_dir") or None),
         )
     raise UnsupportedPlatform(f"unsupported platform: {sys.platform} (Linux only)")

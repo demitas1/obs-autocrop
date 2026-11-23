@@ -882,5 +882,10 @@ outside = "transparent"                   # transparent | black
 max_skew_warn_deg = 25
 
 [layout]                                  # シーンアイテムの自動配置（14章）
+enabled = true                            # apply / run のあとに自動配置する（--no-layout で省略）
 anchor = "top-left"                       # top-left | top-right | top-center
+
+[verify]                                  # 補正後の確認（docs/DESIGN_phase2.md 6.1）
+tol = 1.0                                 # 四隅の許容差（px）
+scale_tol = 0.005                         # 一様な倍率差の許容（オートフォーカスによる。0.5%）
 ```

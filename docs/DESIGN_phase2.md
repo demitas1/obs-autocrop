@@ -89,6 +89,8 @@ AppConfig
 ```
 
 - `AppConfig.load(path)` が唯一の入口。各サービスは `AppConfig` を受け取り、辞書を直接読まない。
+- エラーはどのセクションのどのキーかを示す（例: `[layout] anchor: top-left | top-right | top-center のいずれかにしてください`）。知らないセクション・キーは `warnings` に入れる（打ち間違いの検出）。
+- 相対パス（`shader_path`）は設定ファイルの場所を基準にする。
 - `mode` プロパティ: `perspective.enabled` から `CropMode.BBOX`（補正なし）か `CropMode.PERSPECTIVE`（台形補正）を返す。
 
 ### 3.2 保存: `app/store.py`
@@ -102,7 +104,8 @@ StateStore(paths: AppPaths)
   log(event: dict)                     log.jsonl に 1 行追記
 ```
 
-保存先は `AppPaths.state_dir()`（Linux は `$XDG_STATE_HOME/obs-autocrop`、既定 `~/.local/state/obs-autocrop`）。
+保存先は `AppPaths.state_dir()`（Linux は `$XDG_STATE_HOME/obs-autocrop`、既定 `~/.local/state/obs-autocrop`。`config.toml` の `[app] state_dir` で変えられる）。
+ファイル名は `<年月日-時分秒-ミリ秒>.json`。同じ名前があれば `-1`、`-2` … を付ける（上書きしない）。書き込みは一時ファイルに書いてから置き換える。
 
 **`MeasurementRecord`**（JSON、`schema: 1`）: PLAN.md 7.5 を拡張する。
 
@@ -348,7 +351,7 @@ P3 の手動テストで、計測時（OpenCV）と OBS の使用時でピント
 
 | 段階 | 内容 | 確認 |
 |---|---|---|
-| 2-1 | `app/settings`、`app/store`、`AppPaths`、`app/errors`、`app/interaction` | 単体テスト |
+| 2-1（**完了** 2026-11-23） | `app/settings`、`app/store`、`AppPaths`、`app/errors`、`app/interaction` | 単体テスト（35 件） |
 | 2-2 | `cli/` の骨組みと読み取り専用のコマンド（`devices`、`markers`、`obs inspect`、`obs status`） | 単体テスト、実機で表示 |
 | 2-3 | `app/session`、`Measurer`、`Applier`、`Verifier`、コマンド `measure` / `apply` / `verify` / `layout` / `perspective` / `restore` | 偽物での通しのテスト、実機 |
 | 2-4 | `Launcher`、`RunFlow`、コマンド `run` | 偽物でのテスト、実機（OBS の起動はユーザーの確認後） |
