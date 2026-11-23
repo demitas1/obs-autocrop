@@ -1,7 +1,7 @@
 # obs-autocrop
 
-Python から OBS の Crop/Pad フィルタを制御し、ArUco マーカーでクロップ値を自動算出する実験プロジェクト。
-設計方針は [PLAN.md](PLAN.md) を参照。
+ArUco マーカーで OBS のカメラ映像を計測し、台形補正（射影補正）・クロップ・シーン内の配置を自動で行うツール（CLI `obs-autocrop`）。
+設計方針は [PLAN.md](PLAN.md)、CLI の設計は [docs/DESIGN_phase2.md](docs/DESIGN_phase2.md) を参照。
 
 ## セットアップ
 
@@ -12,9 +12,42 @@ cp config.example.toml config.toml       # 環境に合わせて編集
 .venv/bin/pytest
 ```
 
-システム側の前提: Ubuntu 22.04 / 24.04、OBS Studio 28 以降、`v4l-utils`。
+システム側の前提: Ubuntu 22.04 / 24.04、OBS Studio 28 以降、`v4l-utils`。台形補正を使う場合は obs-shaderfilter（[docs/install-shaderfilter.md](docs/install-shaderfilter.md)）。
 
-## 実験（Phase 1）
+## 使い方（CLI）
+
+`pip install -e .` で `obs-autocrop` コマンドが入る（`python -m obs_autocrop` でも可）。設定は `./config.toml`（`--config` で変更）。
+手順の詳細は **[docs/manual-test.md](docs/manual-test.md)**。いちばん簡単な流れは、マーカーを置き、OBS を終了してから:
+
+```sh
+obs-autocrop run      # 計測 → OBS の起動 → 適用 → 確認 → 配置 → 微調整
+```
+
+コマンドの一覧:
+
+```sh
+obs-autocrop devices list [--snippet]      # カメラの候補と識別子（config.toml の [camera] の例）
+obs-autocrop devices controls              # V4L2 コントロール（[camera.controls] と比べる）
+obs-autocrop markers generate --size-mm 30 # 印刷用のマーカー（既定の出力先は ~/.local/state/obs-autocrop/markers/）
+obs-autocrop obs inspect                   # シーンコレクションのファイルを読んで表示（OBS 停止中でも可）
+obs-autocrop obs status                    # 起動中の OBS の状態（フィルタ・クロップ・射影補正・配置）
+obs-autocrop measure [--runs N]            # 計測（OBS 終了中）。外接矩形と台形補正の R・行列を保存
+obs-autocrop apply [--mode bbox|perspective] [--anchor A] [--transition]   # 適用（OBS 起動中）。適用前の状態を保存
+obs-autocrop verify                        # 補正後の映像で再検出して判定（OK / OK_SCALED / NG）
+obs-autocrop layout [--anchor A]           # 配置だけ
+obs-autocrop perspective status|install|reinstall|on|off|remove   # 射影補正のフィルタの管理
+obs-autocrop restore [FILE | --list]       # 適用前の状態に戻す（省略時は最新）
+obs-autocrop run [--no-launch] [--write]   # 統合フロー: 計測 → OBS の起動 → 適用 → 確認 → 配置（OBS 終了中から）
+obs-autocrop adjust                        # 微調整モード（x+2 / w-10 / set X Y W H / reset / save / q）
+```
+
+OBS を変更するコマンドは実行前に確認する（`--yes` で省略）。状態ファイルは `~/.local/state/obs-autocrop/`（最新の計測結果、履歴、スナップショット、画像、`log.jsonl`）。
+
+終了コード: 0 正常、1 判定 NG、2 設定、3 OBS の状態、4 整合チェック、5 カメラ・計測、6 中止（docs/DESIGN_phase2.md 3.5）。
+
+## 実験（Phase 1、記録）
+
+Phase 1 で使った実験スクリプト。処理は CLI（`src/obs_autocrop/app/`）に移しており、ここは記録として残している（[docs/manual-test-phase1.md](docs/manual-test-phase1.md)）。
 
 | スクリプト | 内容 | 状態 |
 |---|---|---|
@@ -31,8 +64,7 @@ cp config.example.toml config.toml       # 環境に合わせて編集
 
 結果は [PLAN.md](PLAN.md) の 13章に記録する。
 
-マーカー認識 → クロップ算出 → OBS への適用 → 自動配置を手動で一通り行う手順は [docs/manual-test.md](docs/manual-test.md) を参照。
-射影補正で使う obs-shaderfilter の導入手順は [docs/install-shaderfilter.md](docs/install-shaderfilter.md) を参照。
+射影補正（台形補正）の企画は [docs/PLAN_perspective.md](docs/PLAN_perspective.md)。
 
 ## 検証用ツール
 

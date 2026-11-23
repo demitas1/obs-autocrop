@@ -20,6 +20,9 @@ dependencies = [
     "tomli; python_version < '3.11'",
 ]
 
+[project.scripts]
+obs-autocrop = "obs_autocrop.cli.main:main"
+
 [project.optional-dependencies]
 gui = ["PyQt6"]
 dev = ["pytest"]

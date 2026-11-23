@@ -1,11 +1,11 @@
 # CLAUDE.md
 
-設計方針・仕様の正は [PLAN.md](PLAN.md)。作業前に必ず 0章（実装方針）と 13章（実験結果記録）を確認する。
+設計方針・仕様の正は [PLAN.md](PLAN.md)。作業前に必ず 0章（実装方針）と 13章（実験結果記録）を確認する。Phase 2 の構成（モジュール・クラス、統合フロー、判定）は [docs/DESIGN_phase2.md](docs/DESIGN_phase2.md)。
 
 ## 進め方
 - Phase 1 の実験は E0 → E3 → E2 → E1 → E4 → P0 → P2 → P1 → P3 の順。進捗は PLAN.md 13章を参照（すべて完了。Phase 1 完了。PLAN.md 12章・15章）。
 - 実験で「要確認」を確定させたら、13章に追記し、該当する本文も更新する。本文と実環境が違えば実環境を正とする。
-- `experiments/` は薄く保ち、ロジックは `src/obs_autocrop/{obsctl,platforms,vision}` に置く。
+- `experiments/` は薄く保ち、ロジックは `src/obs_autocrop/{obsctl,platforms,vision}` に置く。Phase 2 の手順（計測・適用・確認・統合フロー）は `app/`、CLI は `cli/`（表示と確認だけ。`app/` は `print`/`input` を使わず `Interaction` を通す）。
 - OS 依存処理は `platforms/` に閉じ込め、共通層から `pyudev` や `v4l2-ctl` を直接使わない（PLAN.md 3.1）。
 - 外部依存のない部分には pytest の単体テストを書く。
 
@@ -29,6 +29,11 @@
 ```sh
 .venv/bin/pip install -e '.[dev,gui]'
 .venv/bin/pytest
+.venv/bin/obs-autocrop devices list [--snippet]|devices controls|markers generate --size-mm N|obs inspect|obs status   # Phase 2 の CLI（読み取り）
+.venv/bin/obs-autocrop measure [--runs N] [--label X]   # 計測（OBS 終了中）。結果は ~/.local/state/obs-autocrop/
+.venv/bin/obs-autocrop apply|verify [--mode bbox|perspective]|layout [--anchor A]|perspective status|install|reinstall|on|off|remove|restore [FILE|--list]   # OBS 起動中。変更系は確認あり（--yes で省略）
+.venv/bin/obs-autocrop run [--no-launch] [--write] [--no-verify] [--no-layout] [--no-adjust] [--transition|--no-transition]   # 統合フロー（OBS 終了中から。既定では OBS を起動し、最後に微調整モード）
+.venv/bin/obs-autocrop adjust   # 微調整モード（x+2 / w-10 / set X Y W H / reset / save / q）
 .venv/bin/python experiments/e0_inspect.py   # 実環境の検査（読み取り専用）
 .venv/bin/python experiments/e1_websocket.py status|probe --yes|live --yes   # websocket（probe/live は OBS を一時変更）
 .venv/bin/python experiments/e2_scene_file.py inspect|set-device --mode M [--write]|restore BACKUP [--write]|verify   # シーンファイル
@@ -45,16 +50,14 @@ python3 tools/rtmp_sink.py analyze FILE              # 映像ファイルのタ�
 .venv/bin/python tools/fix_scale_ref.py [--write]    # キャンバス変更後の scale_ref 修正（OBS 終了中）
 ```
 実験の出力は `experiments/out/`（git 管理外）。
-手動で一連の流れ（計測 → クロップ適用 → 自動配置）を試す手順は `docs/manual-test.md`。
+使い方・手動テストの手順は `docs/manual-test.md`（CLI）。Phase 1 の実験スクリプト版は `docs/manual-test-phase1.md`。
 
-## 現状のメモ（2026-11-15）
-- Phase 1（E0〜E4、射影補正の基礎技術確認 P0〜P3）完了。シーンアイテムの自動配置（PLAN.md 14章）も実装済み。射影補正の作業ブランチ `work/perspective`（旧名 `perspective`）は main にマージ済み。リポジトリは GitHub（`origin` = `demitas1/obs-autocrop`、公開）にもある。次は Phase 2（`cli.py`、`launcher.py`、統合フロー。PLAN.md 8章）。
+## 現状のメモ（2026-11-23）
+- Phase 1（E0〜E4、射影補正の基礎技術確認 P0〜P3）完了。**Phase 2（CLI `obs-autocrop` と統合フロー、段階 2-1〜2-6）完了（2026-11-23）**。作業ブランチ `work/phase2`（main へのマージは未）。次は Phase 3（PyQt6 の GUI、PLAN.md 10章。四隅の手動微調整を含む）。リポジトリは GitHub（`origin` = `demitas1/obs-autocrop`、公開）にもある。
 - obs-shaderfilter 2.6.1 を `~/.config/obs-studio/plugins/` に導入済み。カメラのソースのフィルタは `[0] Perspective`（`shader_filter`、v1）→ `[1] Crop/Pad` → `[2] Color Correction`（彩度 −0.34）。
-- シーン `Scene` の構成（2026-11-16 ユーザー変更）: 下から `Image: bg: test 1`（背景画像、2 倍、(0,0)）、`Video Capture Device (V4L2)`（左上基準、(0,0)-(2796,2160)）。以前のテスト用の `Image` ソースは削除済み（`p0_shaderfilter.py` は `--source` 必須に変更）。
-- OBS は台形補正を適用した状態（ユーザーの手動テスト、スケッチブック）: Perspective に行列が有効、Crop/Pad は R（x=760 y=64 w=2110 h=1630、`relative=false`）。適用前の状態は `experiments/out/p3-before-20261115-171053.json`（`p3_perspective.py restore` で戻せる）。最新の結果は `experiments/out/p3-log.jsonl`。
+- シーン `Scene` の構成（2026-11-16 ユーザー変更）: 下から `Image: bg: test 1`（背景画像、2 倍、(0,0)）、`Video Capture Device (V4L2)`（配置は下記）。以前のテスト用の `Image` ソースは削除済み（`p0_shaderfilter.py` は `--source` 必須に変更）。
+- OBS は台形補正を適用した状態（2026-11-23、`obs-autocrop run`）: Perspective に行列が有効、Crop/Pad は R（x=753 y=64 w=2142 h=1529）、配置は top-center（(407,0)-(3432,2160)）。状態ファイルは `~/.local/state/obs-autocrop/`（`obs-autocrop restore --list` でスナップショット一覧）。
 - `config.toml` の `[perspective]` は `aspect_source = "markers"`。`target_mm = [250, 174]` は 1 回目の P3 の板の寸法で、今の対象面とは違う（照合の警告が出る。更新か削除）。
-- カメラのフォーカスはオートのまま。計測時と OBS の使用時でピントが変わると像の大きさが 0.2〜0.3% 変わり、`verify` の四隅が数 px 外側にずれる（PLAN.md 13章・7.3）。±1px が必要ならフォーカスを固定する。
+- カメラのフォーカスはオートのまま。計測時と OBS の使用時でピントが変わると像の大きさが 0.2〜0.3% 変わり、レンズ歪みもわずかに変わる。`verify` はこれを `OK_SCALED`（倍率差 0.5% 以内、残差 2px 以内）として許容する（PLAN.md 13章・7.3、設計書 6.1）。
 - 未決定事項:
-  - `framerate` を JSON に書くか（OBS のプロパティ画面の選択肢の値と一致せず、OK で `-1` に戻る。PLAN.md 9.1）
-  - 計測結果の保存先（PLAN.md 7.5 の `~/.local/state/obs-autocrop/`）は Phase 2 で実装。E4 は `experiments/out/e4-last.json`、射影補正は `p3-last.json`
-  - オートフォーカスによるずれの扱い: 許容すると決定（2026-11-15）。verify の許容差や警告などの具体的な設計は Phase 2 以降
+  - なし。Phase 2 の決定事項（framerate は書かない、verify の OK_SCALED 判定、微調整はクロップのみ、run が OBS を起動）は PLAN.md 8章・docs/DESIGN_phase2.md 1章

@@ -83,3 +83,15 @@ class CameraControls(Protocol):
     def set(self, node: str, values: dict[str, int]) -> None:
         """values の順に 1 つずつ設定する（自動系を先に切る必要があるため順序に意味がある）。"""
         ...
+
+
+class AppPaths(Protocol):
+    """本アプリの状態・ログの保存先（docs/DESIGN_phase2.md 3.2）。"""
+
+    def state_dir(self) -> Path:
+        """計測結果・スナップショット・ログを置くディレクトリ（作成は呼び出し側）。"""
+        ...
+
+    def log_dir(self) -> Path:
+        """OBS の出力などのログ。"""
+        ...

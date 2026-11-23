@@ -346,6 +346,7 @@ by_id   = "usb-046d_C922_Pro_Stream_Webcam_ABCD1234-video-index0"   # 優先度 
   - `subprocess.Popen(..., start_new_session=True)` で起動し、出力は `logs/obs-<タイムスタンプ>.log` に書き出す。
   - 前回の終了が異常だった場合に出る起動ダイアログを避けるため、`--disable-shutdown-check` を付けるかどうかを `config.toml` の `obs.extra_args` で選べるようにする（OBS 30 以降、要確認）。
 - OBS の終了は本アプリでは行わない（ユーザーが操作する）。
+- Phase 2: `run --no-launch` を指定すると起動せず、ユーザーが起動するのを待つ（docs/DESIGN_phase2.md 3.3）。OBS の出力は `~/.local/state/obs-autocrop/logs/` に書き出す。
 
 ---
 
@@ -410,7 +411,7 @@ by_id   = "usb-046d_C922_Pro_Stream_Webcam_ABCD1234-video-index0"   # 優先度 
 9. 確認用の画像として、検出結果とクロップ矩形を重ねた画像と、外側の角の周辺を拡大した画像（クロップの境界を緑線で描く）を出力する。
 
 ### 7.5 計測結果の保存
-- 保存先は `~/.local/state/obs-autocrop/last_measurement.json`。
+- 保存先は `~/.local/state/obs-autocrop/last_measurement.json`（Phase 2 で実装。`history/` に日時付きでも残す。保存先は `AppPaths`（`platforms/`）が決める。形式は docs/DESIGN_phase2.md 3.2 の `MeasurementRecord`。外接矩形と射影補正の R・行列の両方を保存する）。
 - 保存する内容:
   - タイムスタンプ
   - カメラの識別子と解決結果（`node`）
@@ -423,6 +424,18 @@ by_id   = "usb-046d_C922_Pro_Stream_Webcam_ABCD1234-video-index0"   # 優先度 
 ---
 
 ## 8. 統合フロー（Phase 2、`cli.py run`）
+
+> **Phase 2 は完了（2026-11-23）。設計（モジュール・クラスの構成、処理の流れ、判定の基準）は [docs/DESIGN_phase2.md](docs/DESIGN_phase2.md) を正とする。** 使い方は [docs/manual-test.md](docs/manual-test.md)。 以下の流れとコマンド一覧は Phase 1 前の当初案で、射影補正（15章）・確認（verify）・Studio モードの扱いを加えた最新の流れは同書 5 章、コマンドは 4 章。
+
+**2026-11-23 決定（Phase 2）**
+
+| # | 論点 | 決定 |
+|---|---|---|
+| 1 | `framerate` を JSON に書くか（9.1） | 書かない。書き込むのは解像度とピクセルフォーマットだけ |
+| 2 | オートフォーカスによるずれ（7.3） | `verify` で四隅のずれを一様な拡大縮小と残差に分け、残差 1px 以内かつ倍率差 0.5% 以内なら合格（`OK_SCALED`）。設計書 6.1 |
+| 3 | 微調整モードの対象 | Phase 2 はクロップ（補正なしは外接矩形、台形補正は R）のみ。四隅の手動微調整は Phase 3 |
+| 4 | OBS の起動 | `run` が起動する（終了はユーザー）。`--no-launch` で起動せずに待つ |
+| 5 | 構成 | 処理の本体を `app/`（設定・保存・OBS の操作・計測・適用・確認・微調整・統合フロー）に置き、`cli/`（Phase 2）と `gui/`（Phase 3）から使う。表示と確認は `Interaction` で切り離す |
 
 ```
  1. 設定を読み込む
@@ -481,7 +494,7 @@ by_id   = "usb-046d_C922_Pro_Stream_Webcam_ABCD1234-video-index0"   # 優先度 
 ### 9.1 フォーマットの決定規則（計測前）
 1. OBS ソースの `resolution`、`pixelformat`、`framerate` が指定されていれば（`-1` でなければ）、その値を使う。
 2. `-1` の項目は、`config.toml` の `[camera.format]` の既定値を使い、警告を出す。`--write` を指定した場合は JSON にも書き込む。
-   - **E2 で確認（要検討）**: `framerate` を `(1 << 32) | 30` で書くと OBS は 30fps で開くが、4K MJPG のプロパティ画面の選択肢は `('30.00', 30)`（値が 30。32 ビットに切り詰められている可能性）で一致しないため、画面には「Leave Unchanged」と表示され、OK を押すと `-1` で保存される。1080p のときの選択肢（60/50/30/…/5、値は `(1 << 32) | fps`）は汎用の候補だった可能性がある。`framerate` は書き込まず `-1`（デバイスの現在値）とするか、OBS 起動中に `GetInputPropertiesListPropertyItems` で選択肢の値を取得して使うかを Phase 2 で決める。
+   - **E2 で確認（要検討）**: `framerate` を `(1 << 32) | 30` で書くと OBS は 30fps で開くが、4K MJPG のプロパティ画面の選択肢は `('30.00', 30)`（値が 30。32 ビットに切り詰められている可能性）で一致しないため、画面には「Leave Unchanged」と表示され、OK を押すと `-1` で保存される。1080p のときの選択肢（60/50/30/…/5、値は `(1 << 32) | fps`）は汎用の候補だった可能性がある。`framerate` は書き込まず `-1`（デバイスの現在値）とするか、OBS 起動中に `GetInputPropertiesListPropertyItems` で選択肢の値を取得して使うかを Phase 2 で決める。**→ 2026-11-23 決定: `framerate` は書かない。**
 3. 既定値は「解像度優先」とする。指定した解像度で使えるフォーマットのうち、目標のフレームレートを満たすものを選ぶ。満たすものがなければ、最もフレームレートの高いものを選んで警告する（解像度は下げない）。
 4. 上記の値がカメラのサポート範囲外なら中断する。サポート範囲は `FormatProber` で取得する（Linux 実装は `v4l2-ctl --list-formats-ext` の出力をパースする）。
 5. FourCC を OpenCV に渡すときは、次のように扱う。
@@ -709,6 +722,10 @@ Idle → Measuring → Measured → Launching → Connected ⇄ Adjusting
 | 2026-11-15 | P3 | カメラを意図的に大きく傾けた 2 回目は行わない（ユーザー判断。1 回目の設置に約 10% の台形と 5° 程度の傾きがあり、強い傾きは P2 の合成画像で 16.7° まで確認済み）。**P3 の完了条件を満たした。射影補正の基礎技術確認（P0〜P3）を完了し、Phase 1 を完了とする** | 15章のステータスを更新 |
 | 2026-11-15 | P3 | 手動テスト（スケッチブック、上のマーカー 195px・下 226px と縦方向の遠近が強い設置）で `p3_perspective.py measure` が例外で終了。R（2110×1628）を外接矩形の中心に置くと上にはみ出し、`y=0` に寄せられていた。補正後の上のマーカーがフレームの端に接し、確認のための再検出で検出されない（OpenCV は端に接するマーカーを検出しない）。白で余白を足して検出（`detect(pad_px=…)`）すると検出できるが、端に接する角は 5.5px ずれた。**R をフレームの端から 64px 以上離して置く**ように変更（R の位置は画質に影響しない。収まらなければ縮小して警告）し、同じ画像で四隅の誤差 0.131px。予測の再検出に失敗しても計算結果は保存するようにした | 15.3、拡張企画 4.1 |
 | 2026-11-15 | P3 | 上記の修正後のユーザーによる手動テスト（同じスケッチブック、`aspect_source = "markers"`、縦横比 0.7725）: `measure` の予測は四隅の誤差 0.278px、R = (760, 64, 2110×1630)。`apply` 後の `verify` では**四隅が R の四隅から外側へ 2〜4px（最大 3.796px）ずれた**。縦横比の差は +0.008%、マーカーの縦横比の偏りは最大 0.68% で補正自体は正しい。verify の四隅を補正前の座標へ戻すと、計測時に対して中心のずれ 1px 未満・**一様に 1.00244 倍**。カメラは `focus_automatic_continuous=1`（オートフォーカス）のままで、OpenCV での計測時と OBS の使用時でピントの位置が変わり、像の大きさが 0.24% 変わった（フォーカスブリージング）とみられる（1 回目の 0.227px はピントがたまたま同じ位置だったと考えられる）。**±1px を保証するにはフォーカスの固定が必要**（7.3 の方針）。オートフォーカスのままなら誤差は 0.2〜0.3% 程度（4K で数 px、目視では分からない） | 7.3 と手動テスト手順に注意を追記。**決定（2026-11-15）: オートフォーカスによるずれは許容する。** 具体的な扱い（verify の許容差、警告の出し方など）は Phase 2 以降で設計する |
+| 2026-11-23 | Phase 2 | 段階 2-3（`measure` / `apply` / `verify` / `layout` / `perspective` / `restore`）を実機で確認。`measure --runs 3`: 外接矩形は 3 回とも同じ、台形補正の予測は四隅のずれ 0.165px、縦横比 0.71316（markers）。`apply`（台形補正、top-center）: ソースサイズ 2141×1527 一致。`verify`: 倍率差 +0.23% に加え、倍率を除いた残差が 1.3〜1.6px 残った（中心から遠い角ほど大きい。補正前の座標で比べても 1.33px）。オートフォーカスで倍率だけでなくレンズ歪みもわずかに変わるためとみられる。補正後のマーカーは正方形（偏り 0.67% 以下）、縦横比の差 −0.015%。**決定（ユーザー）: OK_SCALED の残差の許容を tol と別に `residual_tol`（既定 2px）とする。** 平行移動の許容は `residual_tol + |倍率差| × フレームの対角線の半分`（ズームの中心が光軸のため）。再実行で OK_SCALED（残差 1.7px、撮るたびに形が変わる）。ユーザーの目視で確認。`restore`（適用前のスナップショットに戻す）→ `apply` の往復も確認 | 設計書 6.1、`[verify] residual_tol` |
+| 2026-11-23 | Phase 2 | 段階 2-4（`obs-autocrop run`）を実機で確認。OBS 終了中から計測 → シーンファイルの確認（変更なし）→ OBS の起動（`Launcher`、出力は `~/.local/state/obs-autocrop/logs/`）→ 射影補正のフィルタの確認 → 適用（2142×1529 一致）→ verify（**OK**、四隅のずれ 最大 0.42px、倍率 0.9999。今回はピントが同じ位置に落ち着いた）→ 配置（top-center）まで約 8 秒、終了コード 0。ユーザーの目視で確認 | なし |
+| 2026-11-23 | Phase 2 | 段階 2-5（微調整モード `adjust`）を実機で確認（ユーザーが対話で操作）。台形補正で微調整して保存すると、計測した R は `rect_measured` に残り、`verify` は常に計測した R と比べる | 設計書 3.4 |
+| 2026-11-23 | Phase 2 | 段階 2-6: 手動テスト手順を CLI（`obs-autocrop`）で書き直し（`docs/manual-test.md`。旧版は `docs/manual-test-phase1.md`）、README を CLI 中心に整理。**Phase 2（段階 2-1〜2-6）を完了**。テスト 224 件 | 8章のステータス |
 | 2026-11-15 | 15章 | `aspect_source` の既定を `target_mm` から `markers` に変更（ユーザー判断）。実寸の測定は不要にし、`target_mm` は任意の照合用とする。`solve()` の既定も変更し、`markers` モードでも `target_mm` があれば照合するようにした | 15.4 の 6、付録B、拡張企画 2章・4.2・8章 |
 | 2026-11-15 | 15章 | 射影補正の拡張（`docs/PLAN_perspective.md`）を取り込む前の確認: obs-shaderfilter は未導入（`/usr/lib/x86_64-linux-gnu/obs-plugins/` に該当なし、`~/.config/obs-studio/plugins/` もない）。E4 の計測ではマーカーの写る大きさが 225〜236px と約 5% 違い、カメラは正対からわずかに傾いている | 15章を追加 |
 | 2026-11-08 | 14章 | シーンアイテムの自動配置: 2310×1649 のクロップに `top-left` で適用。縦がいっぱい（拡大率 2160/1649）で表示範囲 (0, 0)–(3025, 2160)。初回は位置 3025.83 を指定したが OBS が 3026 に丸めて保存し、左端が 0.17px ずれた → 表示サイズを整数に切り捨てる方式に変更。Studio モードではプレビューにのみ反映され、ユーザーのトランジションでプログラムにも同じ配置で反映された。ユーザーの目視で確認 | 14章を実装済みに更新 |
@@ -773,7 +790,8 @@ obs-autocrop/
 ├── PLAN.md
 ├── src/obs_autocrop/
 │   ├── config.py
-│   ├── cli.py
+│   ├── app/              {settings, store, session, measure, apply, verify, adjust, run, interaction, errors}.py   # Phase 2（docs/DESIGN_phase2.md）
+│   ├── cli/              {main, commands, console, render}.py   # Phase 2
 │   ├── models.py         # CameraIdentity, CameraSourceConfig, CropRect など（OS 非依存）
 │   ├── obsctl/           {scene_file.py, ws_client.py, device_id.py, layout.py, launcher.py, shader_filter.py}   # OS 非依存（shader_filter.py は 15章）
 │   ├── platforms/
@@ -788,7 +806,7 @@ obs-autocrop/
 │   ├── rtmp_sink.py      # ローカル RTMP 受信と映像ファイルの欠落検査（標準ライブラリ + ffmpeg、E1）
 │   └── fix_scale_ref.py  # キャンバス変更後のシーンアイテムの scale_ref 修正（E2）
 ├── shaders/      {perspective.shader}   # 射影補正（15章、未着手）
-├── docs/         {manual-test.md, PLAN_perspective.md, install-shaderfilter.md}   # 手動テスト手順、射影補正の拡張企画、obs-shaderfilter の導入手順
+├── docs/         {manual-test.md, PLAN_perspective.md, install-shaderfilter.md, DESIGN_phase2.md}   # 手動テスト手順、射影補正の拡張企画、obs-shaderfilter の導入手順
 ├── tests/        {fixtures/, test_*.py}
 ├── backups/      # .gitignore に追加
 └── logs/         # .gitignore に追加
@@ -856,7 +874,7 @@ adaptive_win_max = 103                    # ArUco 適応的二値化の窓の最
 adaptive_win_step = 10
 
 [perspective]                             # 射影補正（15章、docs/PLAN_perspective.md 8章）
-enabled = false
+enabled = true
 filter_name = "Perspective"
 shader_path = "shaders/perspective.shader"  # 本文を shader_text にインラインで書き込む
 aspect_source = "markers"                 # markers（既定。マーカーから推定、実寸の測定は不要）| target_mm
@@ -868,5 +886,11 @@ outside = "transparent"                   # transparent | black
 max_skew_warn_deg = 25
 
 [layout]                                  # シーンアイテムの自動配置（14章）
-anchor = "top-left"                       # top-left | top-right | top-center
+enabled = true                            # apply / run のあとに自動配置する（--no-layout で省略）
+anchor = "top-center"                     # top-left | top-right | top-center
+
+[verify]                                  # 補正後の確認（docs/DESIGN_phase2.md 6.1）
+tol = 1.0                                 # 四隅の許容差（px）
+scale_tol = 0.005                         # 一様な倍率差の許容（オートフォーカスによる。0.5%）
+residual_tol = 2.0                        # 倍率差を除いた残差の許容（px）。オートフォーカスで歪みも少し変わるため
 ```
