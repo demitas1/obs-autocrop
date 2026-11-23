@@ -96,6 +96,21 @@ def build_parser() -> argparse.ArgumentParser:
     p.add_argument("action", choices=["status", "install", "reinstall", "on", "off", "remove"])
     p.set_defaults(func=commands.perspective)
 
+    p = sub.add_parser("run", help="統合フロー: 計測 → OBS の起動 → 適用 → 確認 → 配置（OBS 終了中から）")
+    p.add_argument("--no-launch", action="store_true", help="OBS を起動せず、ユーザーが起動するのを待つ")
+    p.add_argument("--wait-timeout", type=float, default=120.0, help="--no-launch で起動を待つ秒数")
+    p.add_argument("--no-verify", action="store_true", help="確認（verify）をしない")
+    p.add_argument("--no-layout", action="store_true", help="配置をしない")
+    p.add_argument("--write", action="store_true",
+                   help="シーンファイルを更新する（device_id、未指定の解像度・ピクセルフォーマット。バックアップあり）")
+    p.add_argument("--runs", type=int, default=1, help="計測の回数")
+    p.add_argument("--label", default="", help="計測結果に付ける名前")
+    add_mode(p)
+    p.add_argument("--anchor", choices=ANCHORS, help="配置の基準（既定は [layout] anchor）")
+    add_transition(p)
+    p.add_argument("--force", action="store_true", help="整合チェックの失敗を警告にとどめて適用する")
+    p.set_defaults(func=commands.run)
+
     p = sub.add_parser("restore", help="適用前の状態（スナップショット）に戻す（OBS 起動中）")
     p.add_argument("file", nargs="?", type=Path, help="スナップショットのファイル（省略時は最新）")
     p.add_argument("--list", action="store_true", help="スナップショットの一覧を表示する")

@@ -127,6 +127,12 @@ class FakeObs:
     def trigger_studio_transition(self):
         self.transitions += 1
 
+    def wait_source_size(self, source, timeout=15):
+        return self.get_source_size(source)
+
+    def disconnect(self):
+        self.calls.append(("disconnect",))
+
     def render(self) -> np.ndarray:
         """フィルタを適用したソースの映像（BGR）。"""
         img = self.frame
@@ -214,9 +220,15 @@ class SameNodeAdapter(V4L2SourceAdapter):
 @dataclass
 class FakeProcess:
     running: bool = False
+    launched: list = field(default_factory=list)
 
     def is_running(self):
         return self.running
+
+    def launch(self, collection=None, scene=None, extra_args=(), log_path=None):
+        self.launched.append((collection, scene, tuple(extra_args), log_path))
+        self.running = True
+        return object()
 
 
 def fake_platform(tmp_path: Path, collection: Path | None = None, running: bool = False, frame=None) -> Platform:

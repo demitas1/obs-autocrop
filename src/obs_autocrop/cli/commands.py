@@ -14,6 +14,7 @@ import numpy as np
 from obs_autocrop.app.apply import Applier
 from obs_autocrop.app.errors import Cancelled, ConfigError, ExitCode
 from obs_autocrop.app.measure import Measurer
+from obs_autocrop.app.run import RunFlow, RunOptions
 from obs_autocrop.app.verify import Verifier
 from obs_autocrop.app.session import ObsSession, connect, crop_from_filter
 from obs_autocrop.app.settings import AppConfig, CropMode
@@ -341,3 +342,32 @@ def restore(ctx: Context, args) -> int:
     ctx.ui.info("戻しました: " + "、".join(done))
     store.log({"cmd": "restore", "snapshot": str(path), "done": done})
     return 0
+
+
+# ---------------------------------------------------------------- 2-4: 統合フロー
+
+def run(ctx: Context, args) -> int:
+    cfg = ctx.cfg()
+    opts = RunOptions(launch=not args.no_launch, verify=not args.no_verify, layout=not args.no_layout,
+                      write=args.write, runs=args.runs, label=args.label,
+                      mode=CropMode(args.mode) if args.mode else None, anchor=args.anchor,
+                      transition=_transition(args), force=args.force, wait_timeout=args.wait_timeout)
+    flow = RunFlow(cfg, ctx.platform(), ctx.store(), ctx.ui, connect_fn=ctx.connect_override, settle_s=ctx.settle_s)
+    try:
+        res = flow.run(opts)
+    except BaseException:
+        if flow.snapshot_path:
+            ctx.ui.warn(f"OBS には途中まで適用されています。戻すには: obs-autocrop restore {flow.snapshot_path}")
+        raise
+    ctx.ui.info("\n===== 結果 =====")
+    ctx.ui.info(render.measurement(res.measure))
+    if res.apply:
+        ctx.ui.info(render.apply_result(res.apply))
+    if res.verify:
+        ctx.ui.info(render.verify_result(res.verify))
+    if res.layout:
+        lo = res.layout
+        ctx.ui.info(f"配置: {render.box(lo.box)}" + ("" if not lo.studio_mode else (
+            "（トランジション済み）" if lo.transitioned else "（Studio モード: プレビューのみ。プログラムへはトランジション）")))
+    ctx.ui.info(f"\n{'完了' if res.ok else '完了（確認で NG あり）'}")
+    return 0 if res.ok else int(ExitCode.FAILED)
