@@ -32,6 +32,7 @@ cp config.example.toml config.toml       # 環境に合わせて編集
 結果は [PLAN.md](PLAN.md) の 13章に記録する。
 
 マーカー認識 → クロップ算出 → OBS への適用 → 自動配置を手動で一通り行う手順は [docs/manual-test.md](docs/manual-test.md) を参照。
+Phase 2（CLI と統合フロー）の設計は [docs/DESIGN_phase2.md](docs/DESIGN_phase2.md) を参照。
 射影補正で使う obs-shaderfilter の導入手順は [docs/install-shaderfilter.md](docs/install-shaderfilter.md) を参照。
 
 ## 検証用ツール

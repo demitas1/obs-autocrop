@@ -346,6 +346,7 @@ by_id   = "usb-046d_C922_Pro_Stream_Webcam_ABCD1234-video-index0"   # 優先度 
   - `subprocess.Popen(..., start_new_session=True)` で起動し、出力は `logs/obs-<タイムスタンプ>.log` に書き出す。
   - 前回の終了が異常だった場合に出る起動ダイアログを避けるため、`--disable-shutdown-check` を付けるかどうかを `config.toml` の `obs.extra_args` で選べるようにする（OBS 30 以降、要確認）。
 - OBS の終了は本アプリでは行わない（ユーザーが操作する）。
+- Phase 2: `run --no-launch` を指定すると起動せず、ユーザーが起動するのを待つ（docs/DESIGN_phase2.md 3.3）。OBS の出力は `~/.local/state/obs-autocrop/logs/` に書き出す。
 
 ---
 
@@ -410,7 +411,7 @@ by_id   = "usb-046d_C922_Pro_Stream_Webcam_ABCD1234-video-index0"   # 優先度 
 9. 確認用の画像として、検出結果とクロップ矩形を重ねた画像と、外側の角の周辺を拡大した画像（クロップの境界を緑線で描く）を出力する。
 
 ### 7.5 計測結果の保存
-- 保存先は `~/.local/state/obs-autocrop/last_measurement.json`。
+- 保存先は `~/.local/state/obs-autocrop/last_measurement.json`（Phase 2 で実装。`history/` に日時付きでも残す。保存先は `AppPaths`（`platforms/`）が決める。形式は docs/DESIGN_phase2.md 3.2 の `MeasurementRecord`。外接矩形と射影補正の R・行列の両方を保存する）。
 - 保存する内容:
   - タイムスタンプ
   - カメラの識別子と解決結果（`node`）
@@ -423,6 +424,18 @@ by_id   = "usb-046d_C922_Pro_Stream_Webcam_ABCD1234-video-index0"   # 優先度 
 ---
 
 ## 8. 統合フロー（Phase 2、`cli.py run`）
+
+> **Phase 2 の設計（モジュール・クラスの構成、処理の流れ、判定の基準）は [docs/DESIGN_phase2.md](docs/DESIGN_phase2.md) を正とする（2026-11-23）。** 以下の流れとコマンド一覧は Phase 1 前の当初案で、射影補正（15章）・確認（verify）・Studio モードの扱いを加えた最新の流れは同書 5 章、コマンドは 4 章。
+
+**2026-11-23 決定（Phase 2）**
+
+| # | 論点 | 決定 |
+|---|---|---|
+| 1 | `framerate` を JSON に書くか（9.1） | 書かない。書き込むのは解像度とピクセルフォーマットだけ |
+| 2 | オートフォーカスによるずれ（7.3） | `verify` で四隅のずれを一様な拡大縮小と残差に分け、残差 1px 以内かつ倍率差 0.5% 以内なら合格（`OK_SCALED`）。設計書 6.1 |
+| 3 | 微調整モードの対象 | Phase 2 はクロップ（補正なしは外接矩形、台形補正は R）のみ。四隅の手動微調整は Phase 3 |
+| 4 | OBS の起動 | `run` が起動する（終了はユーザー）。`--no-launch` で起動せずに待つ |
+| 5 | 構成 | 処理の本体を `app/`（設定・保存・OBS の操作・計測・適用・確認・微調整・統合フロー）に置き、`cli/`（Phase 2）と `gui/`（Phase 3）から使う。表示と確認は `Interaction` で切り離す |
 
 ```
  1. 設定を読み込む
@@ -481,7 +494,7 @@ by_id   = "usb-046d_C922_Pro_Stream_Webcam_ABCD1234-video-index0"   # 優先度 
 ### 9.1 フォーマットの決定規則（計測前）
 1. OBS ソースの `resolution`、`pixelformat`、`framerate` が指定されていれば（`-1` でなければ）、その値を使う。
 2. `-1` の項目は、`config.toml` の `[camera.format]` の既定値を使い、警告を出す。`--write` を指定した場合は JSON にも書き込む。
-   - **E2 で確認（要検討）**: `framerate` を `(1 << 32) | 30` で書くと OBS は 30fps で開くが、4K MJPG のプロパティ画面の選択肢は `('30.00', 30)`（値が 30。32 ビットに切り詰められている可能性）で一致しないため、画面には「Leave Unchanged」と表示され、OK を押すと `-1` で保存される。1080p のときの選択肢（60/50/30/…/5、値は `(1 << 32) | fps`）は汎用の候補だった可能性がある。`framerate` は書き込まず `-1`（デバイスの現在値）とするか、OBS 起動中に `GetInputPropertiesListPropertyItems` で選択肢の値を取得して使うかを Phase 2 で決める。
+   - **E2 で確認（要検討）**: `framerate` を `(1 << 32) | 30` で書くと OBS は 30fps で開くが、4K MJPG のプロパティ画面の選択肢は `('30.00', 30)`（値が 30。32 ビットに切り詰められている可能性）で一致しないため、画面には「Leave Unchanged」と表示され、OK を押すと `-1` で保存される。1080p のときの選択肢（60/50/30/…/5、値は `(1 << 32) | fps`）は汎用の候補だった可能性がある。`framerate` は書き込まず `-1`（デバイスの現在値）とするか、OBS 起動中に `GetInputPropertiesListPropertyItems` で選択肢の値を取得して使うかを Phase 2 で決める。**→ 2026-11-23 決定: `framerate` は書かない。**
 3. 既定値は「解像度優先」とする。指定した解像度で使えるフォーマットのうち、目標のフレームレートを満たすものを選ぶ。満たすものがなければ、最もフレームレートの高いものを選んで警告する（解像度は下げない）。
 4. 上記の値がカメラのサポート範囲外なら中断する。サポート範囲は `FormatProber` で取得する（Linux 実装は `v4l2-ctl --list-formats-ext` の出力をパースする）。
 5. FourCC を OpenCV に渡すときは、次のように扱う。
@@ -773,7 +786,8 @@ obs-autocrop/
 ├── PLAN.md
 ├── src/obs_autocrop/
 │   ├── config.py
-│   ├── cli.py
+│   ├── app/              {settings, store, session, measure, apply, verify, adjust, run, interaction, errors}.py   # Phase 2（docs/DESIGN_phase2.md）
+│   ├── cli/              {main, commands, console, render}.py   # Phase 2
 │   ├── models.py         # CameraIdentity, CameraSourceConfig, CropRect など（OS 非依存）
 │   ├── obsctl/           {scene_file.py, ws_client.py, device_id.py, layout.py, launcher.py, shader_filter.py}   # OS 非依存（shader_filter.py は 15章）
 │   ├── platforms/
@@ -788,7 +802,7 @@ obs-autocrop/
 │   ├── rtmp_sink.py      # ローカル RTMP 受信と映像ファイルの欠落検査（標準ライブラリ + ffmpeg、E1）
 │   └── fix_scale_ref.py  # キャンバス変更後のシーンアイテムの scale_ref 修正（E2）
 ├── shaders/      {perspective.shader}   # 射影補正（15章、未着手）
-├── docs/         {manual-test.md, PLAN_perspective.md, install-shaderfilter.md}   # 手動テスト手順、射影補正の拡張企画、obs-shaderfilter の導入手順
+├── docs/         {manual-test.md, PLAN_perspective.md, install-shaderfilter.md, DESIGN_phase2.md}   # 手動テスト手順、射影補正の拡張企画、obs-shaderfilter の導入手順
 ├── tests/        {fixtures/, test_*.py}
 ├── backups/      # .gitignore に追加
 └── logs/         # .gitignore に追加
