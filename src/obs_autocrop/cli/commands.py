@@ -11,6 +11,8 @@ from typing import Callable
 
 import numpy as np
 
+from obs_autocrop.app.adjust import HELP as ADJUST_HELP
+from obs_autocrop.app.adjust import AdjustSession, CommandError, parse_command
 from obs_autocrop.app.apply import Applier
 from obs_autocrop.app.errors import Cancelled, ConfigError, ExitCode
 from obs_autocrop.app.measure import Measurer
@@ -370,4 +372,66 @@ def run(ctx: Context, args) -> int:
         ctx.ui.info(f"配置: {render.box(lo.box)}" + ("" if not lo.studio_mode else (
             "（トランジション済み）" if lo.transitioned else "（Studio モード: プレビューのみ。プログラムへはトランジション）")))
     ctx.ui.info(f"\n{'完了' if res.ok else '完了（確認で NG あり）'}")
+    if not args.no_adjust and ctx.ui.interactive() and res.apply is not None:
+        with ctx.connect() as ws:
+            adjust_loop(ctx, _session(ctx, ws), ctx.store().load_measurement(), CropMode(res.apply.mode),
+                        args.anchor, _transition(args))
     return 0 if res.ok else int(ExitCode.FAILED)
+
+
+# ---------------------------------------------------------------- 2-5: 微調整モード
+
+def adjust_loop(ctx: Context, session: ObsSession, rec, mode: CropMode, anchor: str | None = None,
+                transition: bool | None = None) -> int:
+    """微調整モードの対話（adjust と run の最後で使う）。"""
+    cfg = ctx.cfg()
+    adj = AdjustSession(session, rec, mode, ctx.store(), layout=cfg.layout.enabled, anchor=anchor)
+    ctx.ui.info(f"\n微調整モード（{mode.value}）: 現在 {render.rect(adj.rect)}  計測値 {render.rect(adj.base)}")
+    ctx.ui.info(ADJUST_HELP)
+    while True:
+        line = ctx.ui.prompt("adjust> ")
+        if line is None:
+            break
+        try:
+            cmd = parse_command(line)
+        except CommandError as e:
+            ctx.ui.warn(str(e))
+            continue
+        if cmd.kind == "help":
+            ctx.ui.info(ADJUST_HELP)
+            continue
+        if cmd.kind == "noop":
+            continue
+        st = adj.handle(cmd)
+        if st is None:
+            break
+        for w in st.warnings:
+            ctx.ui.warn(w)
+        if cmd.kind == "save":
+            ctx.ui.info(f"保存しました: {adj.saved_path}（apply で再適用できます）")
+        elif cmd.kind == "show":
+            ctx.ui.info(f"現在 {render.rect(adj.rect)}  計測値 {render.rect(adj.base)}")
+        else:
+            ctx.ui.info(f"クロップ {render.rect(st.rect)} → ソースサイズ {st.size[0]}×{st.size[1]}"
+                        + (f"  配置 {render.box(st.layout.box)}" if st.layout else ""))
+    if adj.changed and adj.do_layout:
+        session_studio = session.ws.studio_mode()
+        if session_studio and Applier(cfg, session, ctx.store(), ctx.ui).decide_transition(transition):
+            session.ws.trigger_studio_transition()
+            ctx.ui.info("トランジションしました")
+    if adj.changed and adj.saved_path is None:
+        ctx.ui.warn("微調整した値は保存していません（OBS には適用済み。保存するには save）")
+    return 0
+
+
+def adjust(ctx: Context, args) -> int:
+    cfg, store = ctx.cfg(), ctx.store()
+    rec = store.load_measurement(args.src)
+    mode = _mode(ctx, args)
+    _confirm(ctx, "微調整モードに入ります。入力のたびに OBS のクロップと配置を変更します"
+                  "（開始前の状態は保存し、restore で戻せます）。続けますか")
+    with ctx.connect() as ws:
+        session = _session(ctx, ws)
+        snap = store.save_snapshot(session.snapshot())
+        ctx.ui.info(f"開始前の状態: {snap}")
+        return adjust_loop(ctx, session, rec, mode, args.anchor, _transition(args))

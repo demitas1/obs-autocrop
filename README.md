@@ -31,6 +31,7 @@ obs-autocrop layout [--anchor A]           # 配置だけ
 obs-autocrop perspective status|install|reinstall|on|off|remove   # 射影補正のフィルタの管理
 obs-autocrop restore [FILE | --list]       # 適用前の状態に戻す（省略時は最新）
 obs-autocrop run [--no-launch] [--write]   # 統合フロー: 計測 → OBS の起動 → 適用 → 確認 → 配置（OBS 終了中から）
+obs-autocrop adjust                        # 微調整モード（x+2 / w-10 / set X Y W H / reset / save / q）
 ```
 
 OBS を変更するコマンドは実行前に確認する（`--yes` で省略）。状態ファイルは `~/.local/state/obs-autocrop/`（最新の計測結果、履歴、スナップショット、画像、`log.jsonl`）。

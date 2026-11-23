@@ -32,12 +32,21 @@ class Interaction(Protocol):
         """ユーザーの操作（OBS の起動など）を待つ。check が真になれば True、時間切れや中止なら False。"""
         ...
 
+    def prompt(self, text: str) -> str | None:
+        """1 行の入力（微調整モード）。入力の終わり（EOF）なら None。"""
+        ...
+
+    def interactive(self) -> bool:
+        """対話できるか（端末か）。"""
+        ...
+
 
 @dataclass
 class AutoInteraction:
     """テスト用。confirm にはあらかじめ決めた答えを順に返し（尽きたら default_answer）、表示を記録する。"""
 
     answers: list[bool] = field(default_factory=list)
+    inputs: list[str] = field(default_factory=list)   # prompt に順に返す（尽きたら None）
     default_answer: bool = True
     poll_s: float = 0.0
     log: list[tuple[str, str]] = field(default_factory=list)
@@ -65,6 +74,14 @@ class AutoInteraction:
             if time.monotonic() >= deadline:
                 return False
             time.sleep(self.poll_s)
+
+    def prompt(self, text: str) -> str | None:
+        line = self.inputs.pop(0) if self.inputs else None
+        self.log.append(("prompt", f"{text}{line}"))
+        return line
+
+    def interactive(self) -> bool:
+        return bool(self.inputs)
 
     def messages(self, kind: str) -> list[str]:
         return [m for k, m in self.log if k == kind]

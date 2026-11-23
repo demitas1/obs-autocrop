@@ -298,6 +298,9 @@ class FakeCaptureBackend:
         return FakeCap(self.frame)
 
 
+FRAME_ARGS = {"name": "keystone", "target_mm": (600, 340), "noise": 2.0}
+
+
 def synthetic_frame(name="keystone", target_mm=(600, 340), noise=2.0):
     """射影で歪ませた対象面とマーカーの合成画像（1920×1080、test_homography と同じ）。"""
     from test_homography import TRAPEZOIDS, make_plane, project

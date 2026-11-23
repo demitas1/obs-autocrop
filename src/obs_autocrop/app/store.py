@@ -79,6 +79,28 @@ class MeasurementRecord:
                              "補正なし（--mode bbox）で適用するか、計測し直してください")
         return r
 
+    @property
+    def measured_rect(self) -> CropRect | None:
+        """計測で求めた R（微調整してもこちらは変わらない。verify の期待値に使う）。"""
+        if not self.perspective:
+            return None
+        return _rect(self.perspective.get("rect_measured") or self.perspective["rect"])
+
+    def with_crop(self, mode: CropMode, rect: CropRect, label: str | None = None) -> "MeasurementRecord":
+        """クロップを微調整した計測結果（2-5）。台形補正は R を rect_measured に残し、rect を差し替える。"""
+        from dataclasses import replace
+        if mode == CropMode.BBOX:
+            new = replace(self, bbox=rect)
+        else:
+            if not self.perspective:
+                raise StoreError("この計測結果には台形補正の結果がありません")
+            p = dict(self.perspective)
+            p.setdefault("rect_measured", p["rect"])
+            p["rect"] = {"x": rect.x, "y": rect.y, "w": rect.w, "h": rect.h}
+            new = replace(self, perspective=p)
+        return replace(new, timestamp=now_iso(), label=label if label is not None else (self.label + "+adjusted"),
+                       warnings=list(self.warnings))
+
     def to_dict(self) -> dict:
         d = asdict(self)
         d["bbox"] = asdict(self.bbox)

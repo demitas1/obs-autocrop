@@ -109,7 +109,15 @@ def build_parser() -> argparse.ArgumentParser:
     p.add_argument("--anchor", choices=ANCHORS, help="配置の基準（既定は [layout] anchor）")
     add_transition(p)
     p.add_argument("--force", action="store_true", help="整合チェックの失敗を警告にとどめて適用する")
+    p.add_argument("--no-adjust", action="store_true", help="最後に微調整モードに入らない（対話できないときは入らない）")
     p.set_defaults(func=commands.run)
+
+    p = sub.add_parser("adjust", help="微調整モード: クロップを 1 行ずつのコマンドで変える（OBS 起動中）")
+    add_from(p)
+    add_mode(p)
+    p.add_argument("--anchor", choices=ANCHORS, help="配置の基準（既定は [layout] anchor）")
+    add_transition(p)
+    p.set_defaults(func=commands.adjust)
 
     p = sub.add_parser("restore", help="適用前の状態（スナップショット）に戻す（OBS 起動中）")
     p.add_argument("file", nargs="?", type=Path, help="スナップショットのファイル（省略時は最新）")

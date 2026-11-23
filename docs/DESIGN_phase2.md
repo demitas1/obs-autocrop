@@ -208,6 +208,9 @@ verify(rec, mode) -> VerifyResult
 
 **`AdjustSession`**（`app/adjust.py`）
 
+- 保存（`save`）の扱い: 台形補正では、計測した R を `perspective.rect_measured` に残し、`perspective.rect`（適用に使うクロップ）を差し替える。`verify` は常に計測した R の四隅と比べる（微調整しても NG にならない）。補正なしは `bbox` を差し替える（`verify` は計測時の四隅と比べる）。
+- 入力は `Interaction.prompt()`（1 行。EOF で `None`）。
+
 ```
 parse_command(line) -> Command          "x+2" "w-10" "set x y w h" "show" "reset" "save" "q"（純粋関数、テスト対象）
 AdjustSession(session, rec, mode)
@@ -360,7 +363,7 @@ P3 の手動テストで、計測時（OpenCV）と OBS の使用時でピント
 | 2-2（**完了** 2026-11-23） | `cli/` の骨組みと読み取り専用のコマンド（`devices`、`markers`、`obs inspect`、`obs status`）。`app/session` の接続と `status()`（読み取り）もここで実装 | 単体テスト（12 件、`tests/fakes.py`）、実機で表示 |
 | 2-3（**完了** 2026-11-23） | `app/session`、`Measurer`、`Applier`、`Verifier`、コマンド `measure` / `apply` / `verify` / `layout` / `perspective` / `restore` | 偽物での通しのテスト（13 件。`FakeObs` はフィルタの状態に応じた画像を返す）、実機 |
 | 2-4（**完了** 2026-11-23） | `Launcher`、`RunFlow`、コマンド `run` | 偽物でのテスト（7 件）、実機（OBS の起動はユーザーの確認後） |
-| 2-5 | `AdjustSession`、コマンド `adjust` | 単体テスト、実機 |
+| 2-5（**完了** 2026-11-23） | `AdjustSession`、コマンド `adjust`（`run` の最後にも入る。`--no-adjust`・対話できないときは入らない） | 単体テスト（22 件）、実機（ユーザーが操作） |
 | 2-6 | `docs/manual-test.md` を CLI で書き直し、README・PLAN.md を更新 | 手動テスト |
 
 - `experiments/` は Phase 1 の記録として残し、書き換えない（ライブラリの変更で動かなくなった場合は、その旨を README に記す）。

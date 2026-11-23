@@ -41,6 +41,19 @@ class ConsoleInteraction:
             return default
         return default if not ans else ans in ("y", "yes")
 
+    def interactive(self) -> bool:
+        return self.inp.isatty()
+
+    def prompt(self, text: str) -> str | None:
+        try:
+            if self.inp is sys.stdin:
+                return input(text)
+            print(text, end="", file=self.out)
+            line = self.inp.readline()
+            return line.rstrip("\n") if line else None
+        except EOFError:
+            return None
+
     def wait_for(self, message: str, check: Callable[[], bool], timeout: float) -> bool:
         """check が真になるまで待つ。Enter が押されたらその時点で check を確かめる。"""
         print(f"{message}（待機中。最大 {timeout:.0f} 秒）", file=self.out)
