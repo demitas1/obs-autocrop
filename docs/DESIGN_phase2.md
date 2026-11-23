@@ -352,7 +352,7 @@ P3 の手動テストで、計測時（OpenCV）と OBS の使用時でピント
 | 段階 | 内容 | 確認 |
 |---|---|---|
 | 2-1（**完了** 2026-11-23） | `app/settings`、`app/store`、`AppPaths`、`app/errors`、`app/interaction` | 単体テスト（35 件） |
-| 2-2 | `cli/` の骨組みと読み取り専用のコマンド（`devices`、`markers`、`obs inspect`、`obs status`） | 単体テスト、実機で表示 |
+| 2-2（**完了** 2026-11-23） | `cli/` の骨組みと読み取り専用のコマンド（`devices`、`markers`、`obs inspect`、`obs status`）。`app/session` の接続と `status()`（読み取り）もここで実装 | 単体テスト（12 件、`tests/fakes.py`）、実機で表示 |
 | 2-3 | `app/session`、`Measurer`、`Applier`、`Verifier`、コマンド `measure` / `apply` / `verify` / `layout` / `perspective` / `restore` | 偽物での通しのテスト、実機 |
 | 2-4 | `Launcher`、`RunFlow`、コマンド `run` | 偽物でのテスト、実機（OBS の起動はユーザーの確認後） |
 | 2-5 | `AdjustSession`、コマンド `adjust` | 単体テスト、実機 |

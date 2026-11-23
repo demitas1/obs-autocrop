@@ -870,7 +870,7 @@ adaptive_win_max = 103                    # ArUco 適応的二値化の窓の最
 adaptive_win_step = 10
 
 [perspective]                             # 射影補正（15章、docs/PLAN_perspective.md 8章）
-enabled = false
+enabled = true
 filter_name = "Perspective"
 shader_path = "shaders/perspective.shader"  # 本文を shader_text にインラインで書き込む
 aspect_source = "markers"                 # markers（既定。マーカーから推定、実寸の測定は不要）| target_mm
@@ -883,7 +883,7 @@ max_skew_warn_deg = 25
 
 [layout]                                  # シーンアイテムの自動配置（14章）
 enabled = true                            # apply / run のあとに自動配置する（--no-layout で省略）
-anchor = "top-left"                       # top-left | top-right | top-center
+anchor = "top-center"                     # top-left | top-right | top-center
 
 [verify]                                  # 補正後の確認（docs/DESIGN_phase2.md 6.1）
 tol = 1.0                                 # 四隅の許容差（px）

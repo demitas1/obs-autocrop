@@ -14,6 +14,20 @@ cp config.example.toml config.toml       # 環境に合わせて編集
 
 システム側の前提: Ubuntu 22.04 / 24.04、OBS Studio 28 以降、`v4l-utils`。
 
+## CLI（Phase 2、作成中）
+
+`pip install -e .` で `obs-autocrop` コマンドが入る（`python -m obs_autocrop` でも可）。設定は `./config.toml`（`--config` で変更）。
+
+```sh
+obs-autocrop devices list [--snippet]      # カメラの候補と識別子（config.toml の [camera] の例）
+obs-autocrop devices controls              # V4L2 コントロール（[camera.controls] と比べる）
+obs-autocrop markers generate --size-mm 30 # 印刷用のマーカー（既定の出力先は ~/.local/state/obs-autocrop/markers/）
+obs-autocrop obs inspect                   # シーンコレクションのファイルを読んで表示（OBS 停止中でも可）
+obs-autocrop obs status                    # 起動中の OBS の状態（フィルタ・クロップ・射影補正・配置）
+```
+
+終了コード: 0 正常、1 判定 NG、2 設定、3 OBS の状態、4 整合チェック、5 カメラ・計測、6 中止（docs/DESIGN_phase2.md 3.5）。
+
 ## 実験（Phase 1）
 
 | スクリプト | 内容 | 状態 |
