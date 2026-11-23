@@ -425,7 +425,7 @@ by_id   = "usb-046d_C922_Pro_Stream_Webcam_ABCD1234-video-index0"   # 優先度 
 
 ## 8. 統合フロー（Phase 2、`cli.py run`）
 
-> **Phase 2 の設計（モジュール・クラスの構成、処理の流れ、判定の基準）は [docs/DESIGN_phase2.md](docs/DESIGN_phase2.md) を正とする（2026-11-23）。** 以下の流れとコマンド一覧は Phase 1 前の当初案で、射影補正（15章）・確認（verify）・Studio モードの扱いを加えた最新の流れは同書 5 章、コマンドは 4 章。
+> **Phase 2 は完了（2026-11-23）。設計（モジュール・クラスの構成、処理の流れ、判定の基準）は [docs/DESIGN_phase2.md](docs/DESIGN_phase2.md) を正とする。** 使い方は [docs/manual-test.md](docs/manual-test.md)。 以下の流れとコマンド一覧は Phase 1 前の当初案で、射影補正（15章）・確認（verify）・Studio モードの扱いを加えた最新の流れは同書 5 章、コマンドは 4 章。
 
 **2026-11-23 決定（Phase 2）**
 
@@ -725,6 +725,7 @@ Idle → Measuring → Measured → Launching → Connected ⇄ Adjusting
 | 2026-11-23 | Phase 2 | 段階 2-3（`measure` / `apply` / `verify` / `layout` / `perspective` / `restore`）を実機で確認。`measure --runs 3`: 外接矩形は 3 回とも同じ、台形補正の予測は四隅のずれ 0.165px、縦横比 0.71316（markers）。`apply`（台形補正、top-center）: ソースサイズ 2141×1527 一致。`verify`: 倍率差 +0.23% に加え、倍率を除いた残差が 1.3〜1.6px 残った（中心から遠い角ほど大きい。補正前の座標で比べても 1.33px）。オートフォーカスで倍率だけでなくレンズ歪みもわずかに変わるためとみられる。補正後のマーカーは正方形（偏り 0.67% 以下）、縦横比の差 −0.015%。**決定（ユーザー）: OK_SCALED の残差の許容を tol と別に `residual_tol`（既定 2px）とする。** 平行移動の許容は `residual_tol + |倍率差| × フレームの対角線の半分`（ズームの中心が光軸のため）。再実行で OK_SCALED（残差 1.7px、撮るたびに形が変わる）。ユーザーの目視で確認。`restore`（適用前のスナップショットに戻す）→ `apply` の往復も確認 | 設計書 6.1、`[verify] residual_tol` |
 | 2026-11-23 | Phase 2 | 段階 2-4（`obs-autocrop run`）を実機で確認。OBS 終了中から計測 → シーンファイルの確認（変更なし）→ OBS の起動（`Launcher`、出力は `~/.local/state/obs-autocrop/logs/`）→ 射影補正のフィルタの確認 → 適用（2142×1529 一致）→ verify（**OK**、四隅のずれ 最大 0.42px、倍率 0.9999。今回はピントが同じ位置に落ち着いた）→ 配置（top-center）まで約 8 秒、終了コード 0。ユーザーの目視で確認 | なし |
 | 2026-11-23 | Phase 2 | 段階 2-5（微調整モード `adjust`）を実機で確認（ユーザーが対話で操作）。台形補正で微調整して保存すると、計測した R は `rect_measured` に残り、`verify` は常に計測した R と比べる | 設計書 3.4 |
+| 2026-11-23 | Phase 2 | 段階 2-6: 手動テスト手順を CLI（`obs-autocrop`）で書き直し（`docs/manual-test.md`。旧版は `docs/manual-test-phase1.md`）、README を CLI 中心に整理。**Phase 2（段階 2-1〜2-6）を完了**。テスト 224 件 | 8章のステータス |
 | 2026-11-15 | 15章 | `aspect_source` の既定を `target_mm` から `markers` に変更（ユーザー判断）。実寸の測定は不要にし、`target_mm` は任意の照合用とする。`solve()` の既定も変更し、`markers` モードでも `target_mm` があれば照合するようにした | 15.4 の 6、付録B、拡張企画 2章・4.2・8章 |
 | 2026-11-15 | 15章 | 射影補正の拡張（`docs/PLAN_perspective.md`）を取り込む前の確認: obs-shaderfilter は未導入（`/usr/lib/x86_64-linux-gnu/obs-plugins/` に該当なし、`~/.config/obs-studio/plugins/` もない）。E4 の計測ではマーカーの写る大きさが 225〜236px と約 5% 違い、カメラは正対からわずかに傾いている | 15章を追加 |
 | 2026-11-08 | 14章 | シーンアイテムの自動配置: 2310×1649 のクロップに `top-left` で適用。縦がいっぱい（拡大率 2160/1649）で表示範囲 (0, 0)–(3025, 2160)。初回は位置 3025.83 を指定したが OBS が 3026 に丸めて保存し、左端が 0.17px ずれた → 表示サイズを整数に切り捨てる方式に変更。Studio モードではプレビューにのみ反映され、ユーザーのトランジションでプログラムにも同じ配置で反映された。ユーザーの目視で確認 | 14章を実装済みに更新 |

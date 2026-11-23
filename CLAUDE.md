@@ -50,14 +50,14 @@ python3 tools/rtmp_sink.py analyze FILE              # 映像ファイルのタ�
 .venv/bin/python tools/fix_scale_ref.py [--write]    # キャンバス変更後の scale_ref 修正（OBS 終了中）
 ```
 実験の出力は `experiments/out/`（git 管理外）。
-手動で一連の流れ（計測 → クロップ適用 → 自動配置）を試す手順は `docs/manual-test.md`。
+使い方・手動テストの手順は `docs/manual-test.md`（CLI）。Phase 1 の実験スクリプト版は `docs/manual-test-phase1.md`。
 
-## 現状のメモ（2026-11-15）
-- Phase 1（E0〜E4、射影補正の基礎技術確認 P0〜P3）完了。シーンアイテムの自動配置（PLAN.md 14章）も実装済み。射影補正の作業ブランチ `work/perspective`（旧名 `perspective`）は main にマージ済み。リポジトリは GitHub（`origin` = `demitas1/obs-autocrop`、公開）にもある。次は Phase 2。設計は docs/DESIGN_phase2.md（2026-11-23）で、段階 2-1（`app/settings`・`store`・`errors`・`interaction`、`AppPaths`）完了。2-2（`cli/` の骨組みと読み取り専用のコマンド）完了。2-3（`ObsSession` の適用・復元、`Measurer`・`Applier`・`Verifier`、コマンド measure / apply / verify / layout / perspective / restore）完了（実機確認済み）。2-4（`Launcher`、`RunFlow`、コマンド run）完了（実機確認済み）。2-5（`AdjustSession`、コマンド adjust）完了。次は 2-6（`docs/manual-test.md` を CLI で書き直し、README・PLAN.md の更新）。作業ブランチは `work/phase2`。
+## 現状のメモ（2026-11-23）
+- Phase 1（E0〜E4、射影補正の基礎技術確認 P0〜P3）完了。**Phase 2（CLI `obs-autocrop` と統合フロー、段階 2-1〜2-6）完了（2026-11-23）**。作業ブランチ `work/phase2`（main へのマージは未）。次は Phase 3（PyQt6 の GUI、PLAN.md 10章。四隅の手動微調整を含む）。リポジトリは GitHub（`origin` = `demitas1/obs-autocrop`、公開）にもある。
 - obs-shaderfilter 2.6.1 を `~/.config/obs-studio/plugins/` に導入済み。カメラのソースのフィルタは `[0] Perspective`（`shader_filter`、v1）→ `[1] Crop/Pad` → `[2] Color Correction`（彩度 −0.34）。
-- シーン `Scene` の構成（2026-11-16 ユーザー変更）: 下から `Image: bg: test 1`（背景画像、2 倍、(0,0)）、`Video Capture Device (V4L2)`（左上基準、(0,0)-(2796,2160)）。以前のテスト用の `Image` ソースは削除済み（`p0_shaderfilter.py` は `--source` 必須に変更）。
+- シーン `Scene` の構成（2026-11-16 ユーザー変更）: 下から `Image: bg: test 1`（背景画像、2 倍、(0,0)）、`Video Capture Device (V4L2)`（配置は下記）。以前のテスト用の `Image` ソースは削除済み（`p0_shaderfilter.py` は `--source` 必須に変更）。
 - OBS は台形補正を適用した状態（2026-11-23、`obs-autocrop run`）: Perspective に行列が有効、Crop/Pad は R（x=753 y=64 w=2142 h=1529）、配置は top-center（(407,0)-(3432,2160)）。状態ファイルは `~/.local/state/obs-autocrop/`（`obs-autocrop restore --list` でスナップショット一覧）。
 - `config.toml` の `[perspective]` は `aspect_source = "markers"`。`target_mm = [250, 174]` は 1 回目の P3 の板の寸法で、今の対象面とは違う（照合の警告が出る。更新か削除）。
-- カメラのフォーカスはオートのまま。計測時と OBS の使用時でピントが変わると像の大きさが 0.2〜0.3% 変わり、`verify` の四隅が数 px 外側にずれる（PLAN.md 13章・7.3）。±1px が必要ならフォーカスを固定する。
+- カメラのフォーカスはオートのまま。計測時と OBS の使用時でピントが変わると像の大きさが 0.2〜0.3% 変わり、レンズ歪みもわずかに変わる。`verify` はこれを `OK_SCALED`（倍率差 0.5% 以内、残差 2px 以内）として許容する（PLAN.md 13章・7.3、設計書 6.1）。
 - 未決定事項:
   - なし。Phase 2 の決定事項（framerate は書かない、verify の OK_SCALED 判定、微調整はクロップのみ、run が OBS を起動）は PLAN.md 8章・docs/DESIGN_phase2.md 1章

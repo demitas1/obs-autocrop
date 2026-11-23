@@ -1,6 +1,6 @@
 # Phase 2 設計: CLI と統合フロー
 
-> ステータス: 設計（2026-11-23）。仕様の正は [PLAN.md](../PLAN.md)。本書は Phase 2 の構造（モジュール・クラスの分け方、処理の流れ、判定の基準）を定める。
+> ステータス: **実装完了（2026-11-23、段階 2-1〜2-6）**。仕様の正は [PLAN.md](../PLAN.md)。本書は Phase 2 の構造（モジュール・クラスの分け方、処理の流れ、判定の基準）を定める。
 > 前提: Phase 1（E0〜E4、射影補正の基礎技術確認 P0〜P3）完了。実験スクリプト（`experiments/`）で確認した処理をライブラリにまとめ、1 つの CLI（`obs-autocrop`）から使えるようにする。
 
 ---
@@ -364,7 +364,7 @@ P3 の手動テストで、計測時（OpenCV）と OBS の使用時でピント
 | 2-3（**完了** 2026-11-23） | `app/session`、`Measurer`、`Applier`、`Verifier`、コマンド `measure` / `apply` / `verify` / `layout` / `perspective` / `restore` | 偽物での通しのテスト（13 件。`FakeObs` はフィルタの状態に応じた画像を返す）、実機 |
 | 2-4（**完了** 2026-11-23） | `Launcher`、`RunFlow`、コマンド `run` | 偽物でのテスト（7 件）、実機（OBS の起動はユーザーの確認後） |
 | 2-5（**完了** 2026-11-23） | `AdjustSession`、コマンド `adjust`（`run` の最後にも入る。`--no-adjust`・対話できないときは入らない） | 単体テスト（22 件）、実機（ユーザーが操作） |
-| 2-6 | `docs/manual-test.md` を CLI で書き直し、README・PLAN.md を更新 | 手動テスト |
+| 2-6（**完了** 2026-11-23） | `docs/manual-test.md` を CLI で書き直し（旧版は `docs/manual-test-phase1.md`）、README・PLAN.md を更新 | 手動テスト |
 
 - `experiments/` は Phase 1 の記録として残し、書き換えない（ライブラリの変更で動かなくなった場合は、その旨を README に記す）。
 - `config.toml` の互換性: 既存のキーはそのまま使う。新設は `[verify]`（`tol`、`scale_tol`）と `[layout] enabled` のみ。
