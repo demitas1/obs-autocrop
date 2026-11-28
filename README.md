@@ -1,7 +1,7 @@
 # obs-autocrop
 
 ArUco マーカーで OBS のカメラ映像を計測し、台形補正（射影補正）・クロップ・シーン内の配置を自動で行うツール（CLI `obs-autocrop`）。
-設計方針は [PLAN.md](PLAN.md)、CLI の設計は [docs/DESIGN_phase2.md](docs/DESIGN_phase2.md) を参照。
+設計方針は [PLAN.md](PLAN.md)、CLI の設計は [docs/DESIGN_phase2.md](docs/DESIGN_phase2.md)、GUI（Phase 3、作成中）の計画は [docs/DESIGN_phase3.md](docs/DESIGN_phase3.md) を参照。
 
 ## セットアップ
 

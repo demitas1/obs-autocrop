@@ -524,6 +524,18 @@ by_id   = "usb-046d_C922_Pro_Stream_Webcam_ABCD1234-video-index0"   # 優先度 
 
 ## 10. Phase 3: PyQt6 GUI
 
+> **Phase 3 の計画（画面、状態遷移、構成、スレッド、テスト、段階）は [docs/DESIGN_phase3.md](docs/DESIGN_phase3.md) を正とする（2026-11-28）。** 以下は当初案。
+
+**2026-11-28 決定（Phase 3）**
+
+| # | 論点 | 決定 |
+|---|---|---|
+| 1 | GUI のテスト | pytest-qt を extras `dev` に加え、画面なし（offscreen）で実行する |
+| 2 | 四隅を手で編集したあとの verify | 編集後の四隅で判定する（計測した四隅を編集後の行列で写した位置を期待値にする） |
+| 3 | 確認ダイアログ | 毎回出す。「このセッションでは確認しない」で種類ごとに省略できる。スピンボックスと四隅のドラッグは確認しない |
+| 4 | 範囲 | マーカーの生成とシーンファイルの書き込みを含める。設定の編集は含めない |
+| 5 | 起動 | `obs-autocrop gui` |
+
 ### 10.1 画面構成
 - **左ペイン（プレビュー）**
   - 計測時: カメラ映像に、検出したマーカーの枠、外側の角、クロップ矩形を重ねて表示する。
@@ -806,7 +818,7 @@ obs-autocrop/
 │   ├── rtmp_sink.py      # ローカル RTMP 受信と映像ファイルの欠落検査（標準ライブラリ + ffmpeg、E1）
 │   └── fix_scale_ref.py  # キャンバス変更後のシーンアイテムの scale_ref 修正（E2）
 ├── shaders/      {perspective.shader}   # 射影補正（15章、未着手）
-├── docs/         {manual-test.md, PLAN_perspective.md, install-shaderfilter.md, DESIGN_phase2.md}   # 手動テスト手順、射影補正の拡張企画、obs-shaderfilter の導入手順
+├── docs/         {manual-test.md, PLAN_perspective.md, install-shaderfilter.md, DESIGN_phase2.md, DESIGN_phase3.md}   # 手動テスト手順、射影補正の拡張企画、obs-shaderfilter の導入手順
 ├── tests/        {fixtures/, test_*.py}
 ├── backups/      # .gitignore に追加
 └── logs/         # .gitignore に追加
