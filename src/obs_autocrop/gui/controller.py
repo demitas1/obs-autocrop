@@ -5,7 +5,8 @@
 
 段階 3-3: 状態遷移・作業スレッド・確認ダイアログ・OBS の接続（起動中なら自動で接続し、状態を表示）。
 段階 3-4: カメラのライブプレビュー（マーカーの重ね書き）→ 計測 → 計測結果の表示、マーカーの生成。
-適用などの OBS への操作は 3-5 以降。
+段階 3-5: OBS の起動・接続、適用・確認・配置・元に戻す、射影補正のフィルタ、シーンファイルの書き込み、
+OBS の出力のプレビュー（別の websocket 接続、グリッド）。
 """
 
 from __future__ import annotations
@@ -16,23 +17,26 @@ from typing import Callable
 
 import cv2
 from PyQt6.QtCore import QTimer
-from PyQt6.QtWidgets import QMessageBox
+from PyQt6.QtWidgets import QInputDialog, QMessageBox
 
 from obs_autocrop.app import markers as amk
 from obs_autocrop.app.corners import current_quad
-from obs_autocrop.app.errors import ConsistencyError, exit_code
+from obs_autocrop.app.apply import Applier, ApplyResult
+from obs_autocrop.app.errors import Cancelled, ConsistencyError, exit_code
 from obs_autocrop.app.live import LiveInfo, LivePreview
 from obs_autocrop.app.measure import Measurer, MeasureResult
+from obs_autocrop.app.run import RunFlow
 from obs_autocrop.app.session import ObsSession, ObsStatus, connect
 from obs_autocrop.app.settings import AppConfig, CropMode
 from obs_autocrop.app.store import MeasurementRecord, StateStore, StoreError
+from obs_autocrop.app.verify import Verifier, VerifyResult
 from obs_autocrop.cli import render
 from obs_autocrop.gui import dialogs
 from obs_autocrop.gui.interaction import GuiInteraction
 from obs_autocrop.gui.main_window import ANCHOR_LABELS, MainWindow
 from obs_autocrop.gui.preview import CYAN, GREEN, RED, YELLOW, Overlay
 from obs_autocrop.gui.state import State
-from obs_autocrop.gui.workers import CameraPreviewWorker, TaskRunner
+from obs_autocrop.gui.workers import CameraPreviewWorker, ObsPreviewWorker, TaskRunner
 
 CONNECTED_STATES = (State.CONNECTED, State.EDITING_CORNERS)
 OBS_POLL_MS = 2000
@@ -58,6 +62,11 @@ class Controller:
         self._frame_times: list[float] = []
         self.live_fps = 5.0
         self._frame_img = None
+        self.obs_preview: ObsPreviewWorker | None = None
+        self._obs_times: list[float] = []
+        self.obs_preview_fps = 3.0
+        self.anchor = cfg.layout.anchor
+        win.anchorChanged.connect(self.on_anchor_changed)
         self.policy = dialogs.ConfirmPolicy()
         self.ui = GuiInteraction(win, self.policy)
         self.ui.logged.connect(win.log)
@@ -109,6 +118,9 @@ class Controller:
         self.runner.submit(fn, ok, err)
 
     def show_error(self, exc: BaseException) -> None:
+        if isinstance(exc, Cancelled):
+            self.win.log(str(exc) or "中止しました", "warn")
+            return
         code = int(exit_code(exc))
         if isinstance(exc, ConsistencyError):
             msg = "\n".join(f"・{p}" for p in exc.problems)
@@ -198,56 +210,125 @@ class Controller:
                                     + (f"  R {r.w}×{r.h}" if r else ""))
         w.measured_view.set_badge(f"計測 {rec.timestamp}")
 
-    def show_obs_status(self, st: ObsStatus) -> None:
+    def show_obs_status(self, st: ObsStatus, *, log: bool = True) -> None:
         self.obs_status = st
         self.win.set_status(obs=f"接続済み（OBS {st.obs_version}"
                             + ("、Studio モード" if st.studio_mode else "")
                             + ("、録画中" if st.recording else "") + ("、配信中" if st.streaming else "") + "）")
+        self._update_obs_info()
+        if not log:
+            return
         order = "OK" if not st.order_problems else "NG（" + "; ".join(st.order_problems) + "）"
         p = st.perspective
         persp = ("なし" if p is None else
                  f"{'有効' if p.enabled else '無効'}・シェーダー {p.version}・"
                  f"{'単位行列' if st.perspective_identity else '補正中'}")
-        self.win.log(f"OBS: ソース {st.source!r} {st.source_size[0]}×{st.source_size[1]}  フィルタの順序 {order}"
-                     f"  射影補正 {persp}  クロップ {st.crop}", "ok" if not st.order_problems else "warn")
+        out = f"{st.source_size[0]}×{st.source_size[1]}" + ("（クロップ後）" if st.crop_enabled else "")
+        self.win.log(f"OBS: ソース {st.source!r} の出力 {out}  フィルタの順序 {order}"
+                     f"  射影補正 {persp}  クロップ {render.rect(st.crop)}", "ok" if not st.order_problems else "warn")
         for n in st.notes:
             self.win.log(n, "warn")
 
-    # ------------------------------------------------------------ OBS の接続
+    # ------------------------------------------------------------ OBS の起動・接続
 
-    def _connect(self):
-        ws = self.connect_fn(self.cfg) if self.connect_fn else connect(self.cfg, self.platform, wait=True)
-        session = ObsSession(self.cfg, ws, source_adapter=self.platform.source_adapter, settle_s=self.settle_s)
-        return ws, session, session.status()
+    def _flow(self) -> RunFlow:
+        return RunFlow(self.cfg, self.platform, self.store, self.ui, connect_fn=self.connect_fn, settle_s=self.settle_s)
 
-    def connect_obs(self) -> None:
+    def _open_ws(self):
+        """新しい websocket 接続（OBS の出力のプレビューも別の接続でこれを使う）。"""
+        return self.connect_fn(self.cfg) if self.connect_fn else connect(self.cfg, self.platform, wait=True)
+
+    def _open_session(self, ws):
+        try:
+            session = ObsSession(self.cfg, ws, source_adapter=self.platform.source_adapter, settle_s=self.settle_s)
+            return ws, session, session.status()
+        except BaseException:
+            ws.disconnect()
+            raise
+
+    def connect_obs(self, launch: bool = False) -> None:
+        """OBS に接続する（launch=True なら確認のうえ起動し、ソースの映像が来るまで待つ）。"""
         if self.connecting or self.ws is not None:
             return
         self.connecting = True
-        self.win.log("OBS に接続しています…")
+        self.win.log("OBS を起動します…" if launch else "OBS に接続しています…")
+
+        def task():
+            ws = self._flow().start_obs(True, 0) if launch else self._open_ws()
+            return self._open_session(ws)
 
         def done(result):
             self.connecting = False
             self.ws, self.session, st = result
             self.set_state(State.CONNECTED)
             self.show_obs_status(st)
+            self.start_obs_preview()
+            self.win.show_tab("obs")
 
         def fail(exc):
             self.connecting = False
-            self.win.set_status(obs="起動中（接続できません）")
-            self.win.log(f"OBS に接続できません: {exc}", "warn")
             self.set_state(self.idle_state())
+            if launch:
+                self.win.set_status(obs="起動中（接続できません）" if self.platform.obs_process.is_running() else "終了中")
+                self.show_error(exc)
+            else:
+                self.win.set_status(obs="起動中（接続できません）")
+                self.win.log(f"OBS に接続できません: {exc}", "warn")
 
         self.set_state(State.LAUNCHING)
-        self.runner.submit(self._connect, done, fail)
+        self.win.set_busy_message("OBS の起動を待っています…" if launch else "OBS に接続しています…")
+        self.runner.submit(task, lambda r: (self.win.set_busy_message(""), done(r)),
+                           lambda e: (self.win.set_busy_message(""), fail(e)))
 
     def disconnect_obs(self, reason: str = "") -> None:
+        self.stop_obs_preview()
         ws = self.ws
         self.ws = self.session = self.obs_status = None
         if ws is not None:
             self.runner.submit(lambda: ws.disconnect())
+        self.win.obs_view.set_image(None)
+        self.win.obs_info.setText("")
         if reason:
             self.win.log(reason, "warn")
+
+    # ------------------------------------------------------------ OBS の出力のプレビュー
+
+    def start_obs_preview(self) -> None:
+        if self.obs_preview is not None:
+            return
+        self._obs_times = []
+        w = ObsPreviewWorker(self._open_ws, self.cfg.target.source_name, fps=self.obs_preview_fps)
+        w.frame_ready.connect(self.on_obs_frame)
+        w.failed.connect(self.on_obs_preview_failed)
+        w.finished.connect(w.deleteLater)
+        self.obs_preview = w
+        w.start()
+
+    def stop_obs_preview(self, wait_ms: int = 0) -> None:
+        w, self.obs_preview = self.obs_preview, None
+        if w is not None:
+            w.frame_ready.disconnect(self.on_obs_frame)
+            w.stop()
+            if wait_ms:
+                w.wait(wait_ms)
+
+    def on_obs_frame(self, img) -> None:
+        if self.obs_preview is None:
+            return
+        now = time.monotonic()
+        self._obs_times = [t for t in self._obs_times if now - t < 3.0] + [now]
+        self.win.obs_view.set_image(img)
+        self._update_obs_info()
+
+    def _update_obs_info(self) -> None:
+        st, ts = self.obs_status, self._obs_times
+        fps = (len(ts) - 1) / (ts[-1] - ts[0]) if len(ts) > 1 and ts[-1] > ts[0] else 0.0
+        size = f"{st.source_size[0]}×{st.source_size[1]}" + ("（クロップ後）" if st.crop_enabled else "") if st else "—"
+        self.win.obs_info.setText(f"OBS の出力 {size}  {fps:.1f}fps")
+
+    def on_obs_preview_failed(self, exc: BaseException) -> None:
+        self.obs_preview = None
+        self.win.log(f"OBS の出力のプレビューを止めました: {exc}", "warn")
 
     def check_obs(self) -> None:
         """OBS の起動・終了を見張る（GUI の外で起動・終了された場合も追う）。"""
@@ -271,30 +352,48 @@ class Controller:
             self._after_camera = None
             self.camera.stop()
             self.camera.wait(5000)
+        self.stop_obs_preview(wait_ms=5000)
         self.disconnect_obs()
         self.runner.shutdown()
 
     # ------------------------------------------------------------ 操作
 
     def on_action(self, name: str) -> None:
-        if name == "preview":
-            if self.camera is not None:
-                self.stop_preview()
-            else:
-                self.start_preview()
-        elif name == "measure":
-            self.measure()
-        elif name == "measured_view":
-            self.show_measured_view()
-        elif name == "markers":
-            self.generate_markers()
-        elif name == "open_state_dir":
-            QMessageBox.information(self.win, "状態ファイルの場所",
-                                    f"{self.store.root}\n（最新の計測結果、履歴、スナップショット、画像、ログ）")
-        elif name == "help":
-            QMessageBox.information(self.win, "使い方", "docs/manual-test.md を参照してください。")
-        else:
-            self.win.log(f"「{name}」は段階 3-5 以降で組み込みます", "warn")
+        handlers = {
+            "preview": lambda: self.stop_preview() if self.camera is not None else self.start_preview(),
+            "measure": self.measure,
+            "measured_view": self.show_measured_view,
+            "markers": self.generate_markers,
+            "launch_obs": self.launch_obs,
+            "apply": self.apply,
+            "verify": self.verify,
+            "layout": self.layout,
+            "restore": lambda: self.restore(pick=False),
+            "restore_pick": lambda: self.restore(pick=True),
+            "perspective_install": lambda: self.perspective_filter("install"),
+            "perspective_reinstall": lambda: self.perspective_filter("reinstall"),
+            "perspective_remove": lambda: self.perspective_filter("remove"),
+            "scene_write": self.scene_write,
+            "open_state_dir": lambda: QMessageBox.information(
+                self.win, "状態ファイルの場所",
+                f"{self.store.root}\n（最新の計測結果、履歴、スナップショット、画像、ログ）"),
+            "help": lambda: QMessageBox.information(self.win, "使い方", "docs/manual-test.md を参照してください。"),
+        }
+        fn = handlers.get(name)
+        if fn is None:
+            self.win.log(f"「{name}」は段階 3-6 以降で組み込みます", "warn")
+            return
+        fn()
+
+    def ask(self, kind: str, title: str, message: str, detail: str = "", ok: str = "実行") -> bool:
+        """UI スレッドでの確認（種類ごとに省略できる）。キャンセルしたらログに残す。"""
+        if not self.policy.should_ask(kind):
+            self.win.log(f"（確認を省略）{title}")
+            return True
+        answer = dialogs.ask(self.win, self.policy, kind, title, message, detail, ok)
+        if not answer:
+            self.win.log(f"{title}: キャンセルしました", "warn")
+        return answer
 
     # ------------------------------------------------------------ カメラのプレビュー
 
@@ -416,3 +515,181 @@ class Controller:
         back = self.state
         self.run(lambda: amk.generate(self.cfg.markers, size_mm, dpi, out_dir), done=done, back=back,
                  message="マーカーを作成しています…")
+
+    # ------------------------------------------------------------ OBS の起動（段階 3-5）
+
+    def launch_obs(self) -> None:
+        if self.platform.obs_process.is_running():
+            self.connect_obs()           # 既に起動している: 接続だけ
+        else:
+            self.connect_obs(launch=True)   # 起動の確認は RunFlow.start_obs（kind="launch_obs"）
+
+    # ------------------------------------------------------------ OBS への操作（作業スレッド）
+
+    def obs_task(self, fn: Callable, done: Callable, message: str) -> None:
+        """fn(session) を作業スレッドで実行し、終わったら OBS の状態を取り直して done(result) を呼ぶ。"""
+        if self.session is None:
+            self.win.log("OBS に接続していません", "warn")
+            return
+        session, back = self.session, self.state
+
+        def task():
+            result = fn(session)
+            return result, session.status()
+
+        def ok(r):
+            result, st = r
+            self.show_obs_status(st, log=False)
+            done(result)
+            if self.state == State.WORKING:
+                self.set_state(back)
+
+        self.run(task, busy=State.WORKING, back=back, done=ok, message=message)
+
+    def on_anchor_changed(self, anchor: str) -> None:
+        self.anchor = anchor
+        self.win.set_status(layout=ANCHOR_LABELS.get(anchor, anchor) + "（「配置」で反映）")
+
+    def apply(self) -> None:
+        rec, mode = self.record, self.cfg.mode
+        if rec is None:
+            self.win.log("計測結果がありません", "warn")
+            return
+        if not self.ask("apply", "適用", f"OBS の射影補正・クロップ・配置を変更します（{mode.value}）。",
+                        "適用前の状態は保存し、「元に戻す」で戻せます。整合チェックで Crop/Pad を一瞬外します。", "適用"):
+            return
+        flow, layout = self._flow(), self.cfg.layout.enabled
+
+        def fn(session):
+            if mode == CropMode.PERSPECTIVE:
+                flow.ensure_perspective(session)
+            res = Applier(self.cfg, session, self.store, self.ui).apply(rec, mode, layout=layout, anchor=self.anchor)
+            self.last_snapshot = res.snapshot
+            return res
+
+        def done(res: ApplyResult):
+            self.win.set_verdict("")
+            for line in render.apply_result(res).splitlines():
+                self.win.log(line, "ok" if res.size_ok and not line.startswith("WARN") else "warn")
+            for w in res.warnings:
+                self.win.log(w, "warn")
+            self.win.log(f"適用前の状態: {res.snapshot}（「元に戻す」で戻せます）")
+            self.win.set_status(layout=ANCHOR_LABELS.get(self.anchor, self.anchor))
+            self.win.show_tab("obs")
+
+        self.obs_task(fn, done, "適用しています…")
+
+    def verify(self) -> None:
+        rec, mode = self.record, self.cfg.mode
+        if rec is None:
+            self.win.log("計測結果がありません", "warn")
+            return
+        if not self.ask("verify", "確認（verify）", "Crop/Pad を数秒外して原寸で撮影し、マーカーを再検出します。",
+                        "その間、出力（プレビュー・プログラム）にクロップ前の映像が映ります。配信・録画中は実行できません。",
+                        "確認"):
+            return
+
+        def done(res: VerifyResult):
+            j = res.judgement
+            self.win.set_verdict(j.verdict, f"四隅のずれ 最大 {j.max_err}px  倍率 {j.scale:.5f}  残差 最大 {j.residual}px")
+            for line in render.verify_result(res).splitlines():
+                level = "warn" if line.startswith("WARN") else ("ok" if res.ok else "error") if line.startswith("確認") \
+                    else "info"
+                self.win.log(line, level)
+
+        self.obs_task(lambda session: Verifier(self.cfg, session, self.store).verify(rec, mode), done, "確認しています…")
+
+    def layout(self) -> None:
+        anchor = self.anchor
+
+        def fn(session):
+            snap = self.store.save_snapshot(session.snapshot())
+            self.last_snapshot = snap
+            lo = session.layout(anchor, Applier(self.cfg, session, self.store, self.ui).decide_transition(None))
+            return snap, lo
+
+        def done(r):
+            snap, lo = r
+            self.win.log(f"配置しました（{anchor}）: {render.box(lo.box)}"
+                         + ("" if not lo.studio_mode else ("（トランジション済み）" if lo.transitioned else
+                                                           "（Studio モード: プレビューのみ。プログラムへはトランジション）")),
+                         "ok")
+            self.win.log(f"配置前の状態: {snap}（「元に戻す」で戻せます）")
+            self.win.set_status(layout=ANCHOR_LABELS.get(anchor, anchor))
+
+        self.obs_task(fn, done, "配置しています…")
+
+    def restore(self, pick: bool = False) -> None:
+        snaps = self.store.snapshots()
+        if not snaps:
+            self.win.log("スナップショットがありません", "warn")
+            return
+        path = snaps[0]
+        if pick:
+            items = [str(p) for p in snaps[:20]]
+            choice, ok = QInputDialog.getItem(self.win, "元に戻す", "スナップショット（新しい順）", items, 0, False)
+            if not ok:
+                return
+            path = Path(choice)
+        try:
+            snap = self.store.load_snapshot(path)
+        except StoreError as e:
+            self.show_error(e)
+            return
+        if not self.ask("restore", "元に戻す", f"{path.name}（{snap.timestamp}）の状態に戻します。",
+                        "射影補正（行列・有効状態）、Crop/Pad、シーンアイテムの配置をまとめて戻します。", "戻す"):
+            return
+
+        def done(items):
+            self.win.log("戻しました: " + "、".join(items), "ok")
+            self.store.log({"cmd": "restore", "snapshot": str(path), "done": items})
+            self.win.set_verdict("")
+
+        self.obs_task(lambda session: session.restore(snap), done, "元に戻しています…")
+
+    def perspective_filter(self, action: str) -> None:
+        what, detail = {
+            "install": ("追加", "カメラのソースの先頭に追加します（単位行列＝素通し）。シーンコレクションが変わります。"),
+            "reinstall": ("作り直し", "シェーダーの版を更新します。行列と有効状態は引き継ぎます。"),
+            "remove": ("削除", "シーンコレクションが変わります。台形補正は使えなくなります。"),
+        }[action]
+        if not self.ask("perspective_filter", "射影補正のフィルタ", f"射影補正のフィルタを{what}します。", detail, what):
+            return
+
+        def fn(session):
+            pf = session.perspective
+            if action == "install":
+                pf.install(enabled=True, outside_black=self.cfg.perspective.outside_black)
+            elif action == "reinstall":
+                pf.reinstall()
+            else:
+                pf.remove()
+            return what
+
+        self.obs_task(fn, lambda w: (self.win.log(f"射影補正のフィルタを{w}しました", "ok"),
+                                     self.show_obs_status(self.obs_status)), f"射影補正のフィルタを{what}しています…")
+
+    # ------------------------------------------------------------ シーンファイルの書き込み（OBS の終了中）
+
+    def scene_write(self) -> None:
+        rec = self.record
+        if rec is None:
+            self.win.log("計測結果がありません（device_id と形式は計測結果から決めます）", "warn")
+            return
+        flow, back = self._flow(), self.state
+
+        def planned(r):
+            sc, changes = r
+            self.set_state(back)
+            if sc is None:
+                return
+            dlg = dialogs.SceneWriteDialog(self.win, changes, str(sc.path))
+            if not dlg.exec() or not changes:
+                return
+            if not self.ask("scene_write", "シーンファイルの書き込み", "シーンファイルを書き換えます。",
+                            "バックアップを取ってから書き込みます。OBS の起動中は書き込めません。", "書き込む"):
+                return
+            self.run(lambda: flow.write_scene(sc), back=back, message="シーンファイルを書き込んでいます…",
+                     done=lambda b: (self.win.log("シーンファイルを書き込みました", "ok"), self.set_state(back)))
+
+        self.run(lambda: flow.plan_scene_update(rec), back=back, done=planned, message="シーンファイルを読んでいます…")

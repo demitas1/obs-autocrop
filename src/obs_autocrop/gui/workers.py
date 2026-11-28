@@ -3,12 +3,17 @@
 TaskRunner（UI スレッド側）が関数を TaskWorker（作業スレッド、1 本）に渡し、結果か例外を UI スレッドで受け取る。
 OBS への操作はすべてここを通す（同じ websocket 接続を同時に使わない）。
 CameraPreviewWorker はカメラのライブプレビュー（段階 3-4）。作業スレッドとは別のスレッドで回す。
+ObsPreviewWorker は OBS の出力のプレビュー（段階 3-5）。作業スレッドとは別の websocket 接続を使う。
 """
 
 from __future__ import annotations
 
 import itertools
+import time
 from typing import Callable
+
+import cv2
+import numpy as np
 
 from PyQt6.QtCore import QObject, QThread, pyqtSignal, pyqtSlot
 
@@ -98,6 +103,51 @@ class CameraPreviewWorker(QThread):
             self.preview.run(self.isInterruptionRequested, self.frame_ready.emit)
         except BaseException as e:      # noqa: BLE001  UI に渡して表示する
             self.failed.emit(e)
+
+    def stop(self) -> None:
+        self.requestInterruption()
+
+
+class ObsPreviewWorker(QThread):
+    """OBS の出力（フィルタ適用後のソース）を GetSourceScreenshot（JPEG、縮小）で fps ごとに取る。
+
+    open_ws() は別の websocket 接続を返す（作業スレッドの接続と同時に使わないため）。止めると接続を切る。
+    OBS が終了するなどで失敗したら failed を出して終わる。
+    """
+
+    frame_ready = pyqtSignal(object)            # BGR
+    failed = pyqtSignal(object)
+
+    def __init__(self, open_ws: Callable, source: str, *, fps: float = 3.0, width: int = 960,
+                 parent: QObject | None = None):
+        super().__init__(parent)
+        self.setObjectName("obs-autocrop-obs-preview")
+        self.open_ws, self.source, self.fps, self.width = open_ws, source, fps, width
+
+    def run(self) -> None:
+        ws = None
+        try:
+            ws = self.open_ws()
+            interval = 1.0 / self.fps
+            while not self.isInterruptionRequested():
+                t0 = time.monotonic()
+                data = ws.screenshot(self.source, width=self.width, fmt="jpg")
+                img = cv2.imdecode(np.frombuffer(data, np.uint8), cv2.IMREAD_COLOR)
+                if img is not None:
+                    self.frame_ready.emit(img)
+                rest = interval - (time.monotonic() - t0)
+                while rest > 0 and not self.isInterruptionRequested():
+                    self.msleep(int(min(rest, 0.05) * 1000) or 1)
+                    rest = interval - (time.monotonic() - t0)
+        except BaseException as e:      # noqa: BLE001
+            if not self.isInterruptionRequested():
+                self.failed.emit(e)
+        finally:
+            if ws is not None:
+                try:
+                    ws.disconnect()
+                except Exception:       # noqa: BLE001  終了済みの OBS など
+                    pass
 
     def stop(self) -> None:
         self.requestInterruption()

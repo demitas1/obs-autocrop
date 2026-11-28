@@ -183,8 +183,8 @@ def test_gui_real_start_shows_last_measurement(qtbot, tmp_path):
     assert win.measured_view.image is not None and win.corner_editor.image is not None
     assert len(win.corner_editor.corners) == 4
     assert "R " in win.status_labels["measurement"].text()
-    win.actionTriggered.emit("apply")                                 # 3-5 以降: ログに案内だけ
-    assert "3-5" in win.log_view.toPlainText()
+    win.actionTriggered.emit("crop_save")                             # 3-6 以降: ログに案内だけ
+    assert "3-6" in win.log_view.toPlainText()
     c.shutdown()
 
 

@@ -112,10 +112,15 @@ class RunFlow:
         if not self.ui.confirm("シーンファイルを書き換えます（バックアップを取ります）。続けますか", default=False,
                                kind="scene_write"):
             raise Cancelled("中止しました")
+        return changes, self.write_scene(sc)
+
+    def write_scene(self, sc: SceneCollection) -> Path:
+        """バックアップを取ってから書き込む（OBS の起動中は SceneCollection.save が拒否する）。"""
         backup = sc.save(write=True, is_obs_running=self.platform.obs_process.is_running,
                          backup_dir=self.store.root / "backups")
         self.ui.info(f"書き込みました。バックアップ: {backup}")
-        return changes, backup
+        self.store.log({"cmd": "scene_write", "path": str(sc.path), "backup": str(backup)})
+        return backup
 
     # ------------------------------------------------------------ OBS の起動と接続
 
