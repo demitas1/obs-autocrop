@@ -25,7 +25,9 @@ class Interaction(Protocol):
         """統合フローの進行（n / total）。"""
         ...
 
-    def confirm(self, question: str, default: bool = False) -> bool:
+    def confirm(self, question: str, default: bool = False, kind: str = "") -> bool:
+        """kind: 確認の種類（apply・verify・transition・launch_obs・perspective_filter・scene_write・restore など）。
+        GUI は種類ごとに「このセッションでは確認しない」を覚える。CLI は使わない。"""
         ...
 
     def wait_for(self, message: str, check: Callable[[], bool], timeout: float) -> bool:
@@ -60,9 +62,9 @@ class AutoInteraction:
     def step(self, n: int, total: int, title: str) -> None:
         self.log.append(("step", f"{n}/{total} {title}"))
 
-    def confirm(self, question: str, default: bool = False) -> bool:
+    def confirm(self, question: str, default: bool = False, kind: str = "") -> bool:
         ans = self.answers.pop(0) if self.answers else self.default_answer
-        self.log.append(("confirm", f"{question} -> {ans}"))
+        self.log.append(("confirm", f"[{kind}] {question} -> {ans}" if kind else f"{question} -> {ans}"))
         return ans
 
     def wait_for(self, message: str, check: Callable[[], bool], timeout: float) -> bool:

@@ -123,6 +123,12 @@ ObsPreviewWorker（QThread、別の websocket 接続） ── GetSourceScreensh
 ```
 
 - 例外は `task_failed` で UI に渡し、終了コードの代わりに種類ごとのメッセージ（`app.errors.exit_code` の分類）を表示する。
+- 実装（段階 3-3）:
+  - `TaskRunner.submit(fn, on_done, on_error)`（UI スレッド）→ `TaskWorker`（作業スレッド 1 本）。`Controller.run(fn, busy=, done=, back=)` は実行中の状態を表示し、失敗したらエラーを表示して `back` に戻す。
+  - `Interaction.confirm` に任意の引数 `kind` を追加した（apply・verify・transition・launch_obs・perspective_filter・scene_write・restore）。GUI は種類ごとに省略を覚える。CLI は使わない。種類のない確認は省略できない。
+  - `GuiInteraction.confirm` は作業スレッドから呼ばれると UI スレッドでダイアログを出して待つ（UI スレッドから呼ばれた場合は直接）。`wait_for` は作業スレッドで待ち、`cancel` で中止できる。
+  - OBS の見張り: 2 秒ごとにプロセスを確認し、起動していれば自動で接続して状態（フィルタの順序、射影補正、クロップ）をログに出す。終了したら切断して「計測済み」（計測結果がなければ「待機中」）に戻る。
+  - 計測結果があれば起動時の状態は「計測済み」。ウィンドウを閉じると、見張りと作業スレッドを止め、接続を切る。
 - 途中で失敗した場合は、Phase 2 と同じくスナップショットのパスと「元に戻す」を案内する。
 
 ---
@@ -141,7 +147,7 @@ ObsPreviewWorker（QThread、別の websocket 接続） ── GetSourceScreensh
 |---|---|---|
 | 3-1（**完了** 2026-11-28。レビューで縦横比の固定・文言・タブ名を変更） | **画面のモック（デザインレビュー）**: 機能なしの画面部品だけで、画面の切り替え・ボタン・ダイアログの見た目と操作感を確かめる（8章）。pytest-qt の追加 | ユーザーのレビュー。指摘を反映してから次へ |
 | 3-2（**完了** 2026-11-28） | 本書の更新（レビューの結果）、`app/corners.py`、フレーム画像の保存（`images.frame`）、verify の期待値（決定 2）、`obs-autocrop gui` の起動（モックの画面部品をそのまま使う） | 単体テスト |
-| 3-3 | `Controller`（状態遷移）、`TaskWorker`、`GuiInteraction`（確認の省略）、状態とログの表示 | pytest-qt（偽物） |
+| 3-3（実装済み・実機確認待ち） | `Controller`（状態遷移）、`TaskWorker`、`GuiInteraction`（確認の省略）、状態とログの表示、OBS の起動・終了の見張りと自動接続 | pytest-qt（偽物、8 件） |
 | 3-4 | カメラのライブプレビュー（マーカーの重ね書き）→ 計測 → 計測結果の表示、マーカーの生成（メニュー） | 実機 |
 | 3-5 | OBS の起動・待機・接続、シーンファイルの書き込み（メニュー）、適用、確認、配置、元に戻す、OBS の出力のプレビュー（グリッド） | 実機 |
 | 3-6 | クロップのスピンボックス（デバウンス、キー操作）、計測値に戻す、保存 | 実機 |

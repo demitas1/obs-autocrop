@@ -45,6 +45,7 @@ class MainWindow(QMainWindow):
     cornersEdited = pyqtSignal(list)         # 四隅（画像座標）
     anchorChanged = pyqtSignal(str)
     cornerEditToggled = pyqtSignal(bool)
+    closing = pyqtSignal()                   # ウィンドウを閉じる直前（コントローラの後始末）
 
     def __init__(self, title: str = "obs-autocrop"):
         super().__init__()
@@ -347,3 +348,7 @@ class MainWindow(QMainWindow):
 
     def set_busy_message(self, text: str) -> None:
         self.statusBar().showMessage(text)
+
+    def closeEvent(self, event) -> None:
+        self.closing.emit()
+        super().closeEvent(event)

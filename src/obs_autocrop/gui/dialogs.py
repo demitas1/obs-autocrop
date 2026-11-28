@@ -75,11 +75,11 @@ class ConfirmDialog(QDialog):
 
 
 def ask(parent, policy: ConfirmPolicy, kind: str, title: str, message: str, detail: str = "",
-        ok_text: str = "実行") -> bool:
+        ok_text: str = "実行", allow_skip: bool = True) -> bool:
     """確認する（省略済みなら True）。「確認しない」にチェックして実行したら、以後その種類は省略する。"""
-    if not policy.should_ask(kind):
+    if allow_skip and not policy.should_ask(kind):
         return True
-    dlg = ConfirmDialog(title, message, kind, parent, detail, ok_text)
+    dlg = ConfirmDialog(title, message, kind, parent, detail, ok_text, allow_skip)
     ok = dlg.exec() == QDialog.DialogCode.Accepted
     if ok and dlg.skip_requested:
         policy.skip(kind)

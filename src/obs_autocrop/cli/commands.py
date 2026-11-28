@@ -237,8 +237,8 @@ def _mode(ctx: Context, args) -> CropMode:
     return CropMode(args.mode) if getattr(args, "mode", None) else ctx.cfg().mode
 
 
-def _confirm(ctx: Context, question: str) -> None:
-    if not ctx.ui.confirm(question, default=False):
+def _confirm(ctx: Context, question: str, kind: str = "") -> None:
+    if not ctx.ui.confirm(question, default=False, kind=kind):
         raise Cancelled("中止しました")
 
 

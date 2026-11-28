@@ -178,13 +178,14 @@ def test_gui_real_start_shows_last_measurement(qtbot, tmp_path):
     win = gui_main(config_path=cfgp, platform=plat, state_dir=tmp_path / "state", run=False)
     qtbot.addWidget(win)
     c = win._controller
-    assert c.record == rec and c.state == State.IDLE
+    assert c.record == rec and c.state == State.MEASURED              # 計測結果があれば「計測済み」から
     assert win.crop() == rec.perspective_rect                         # 台形補正（config）なので R
     assert win.measured_view.image is not None and win.corner_editor.image is not None
     assert len(win.corner_editor.corners) == 4
     assert "R " in win.status_labels["measurement"].text()
-    win.actionTriggered.emit("measure")                               # 3-3 以降: ログに案内だけ
-    assert "3-3" in win.log_view.toPlainText()
+    win.actionTriggered.emit("measure")                               # 3-4 以降: ログに案内だけ
+    assert "3-4" in win.log_view.toPlainText()
+    c.shutdown()
 
 
 def test_gui_real_start_without_measurement(qtbot, tmp_path):
@@ -195,3 +196,4 @@ def test_gui_real_start_without_measurement(qtbot, tmp_path):
     qtbot.addWidget(win)
     assert win._controller.record is None and win.status_labels["measurement"].text() == "なし"
     assert not win.buttons["apply"].isEnabled()
+    win._controller.shutdown()

@@ -7,7 +7,8 @@ from pathlib import Path
 
 
 def main(argv: list[str] | None = None, *, mock: bool = False, state_dir: Path | None = None,
-         config_path: Path | None = None, platform=None, run: bool = True):
+         config_path: Path | None = None, platform=None, connect=None, run: bool = True, poll_ms: int = 2000,
+         settle_s: float = 0.5):
     """GUI を開く。run=False ならイベントループに入らずウィンドウを返す（テスト用）。
 
     mock=False のときは設定を読み込む（設定の誤りは ConfigError。ウィンドウを開く前に送出する）。
@@ -29,7 +30,8 @@ def main(argv: list[str] | None = None, *, mock: bool = False, state_dir: Path |
 
         def controller_factory(win):
             from obs_autocrop.gui.controller import Controller
-            return Controller(win, cfg, plat, StateStore(root))
+            return Controller(win, cfg, plat, StateStore(root), connect_fn=connect, poll_ms=poll_ms,
+                              settle_s=settle_s)
 
     app = QApplication.instance() or QApplication(sys.argv[:1] + list(argv or []))
     app.setStyle("Fusion")

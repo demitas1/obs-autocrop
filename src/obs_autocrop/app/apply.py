@@ -47,7 +47,7 @@ class Applier:
             return False
         active = self.session.output_active()
         return self.ui.confirm("Studio モードです。配置をプログラムにも反映するためトランジションを実行しますか"
-                               + ("（配信・録画中です。出力が切り替わります）" if active else ""), default=False)
+                               + ("（配信・録画中です。出力が切り替わります）" if active else ""), default=False, kind="transition")
 
     def apply(self, rec: MeasurementRecord, mode: CropMode, *, layout: bool = True, anchor: str | None = None,
               transition: bool | None = None, force: bool = False) -> ApplyResult:
