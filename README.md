@@ -21,6 +21,15 @@ obs-autocrop gui          # GUI（PyQt6。extras gui が必要）
 obs-autocrop gui --mock   # 画面だけ（OBS・カメラ・設定ファイルに触れない）
 ```
 
+どのディレクトリからでも起動できるコマンド `obs-autocrop-gui` を入れる場合（既定の置き場所は `~/.local/bin`）:
+
+```sh
+./install.sh                     # .venv に '.[gui]' を入れ、~/.local/bin/obs-autocrop-gui を置く
+./install.sh --bin-dir DIR       # 置き場所を変える。--config FILE で設定ファイル（既定はリポジトリの config.toml）
+./install.sh --uninstall         # 起動用のスクリプトを消す（.venv は残す）
+obs-autocrop-gui [--mock]        # 起動（OBS_AUTOCROP_CONFIG で設定ファイルを一時的に変えられる）
+```
+
 カメラのプレビュー（マーカーの検出を重ねる）→ 計測 → OBS の起動 → 適用 → 確認 → 微調整（映す範囲のスピンボックス、台形補正の四隅のドラッグ）を 1 つの画面で行う。
 OBS の出力のプレビュー（グリッド付き）、取り消し（直前の操作・作業の開始時）、マーカーの生成、シーンファイルの書き込みも GUI からできる。
 手順は **[docs/manual-test-gui.md](docs/manual-test-gui.md)**。
