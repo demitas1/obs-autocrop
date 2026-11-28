@@ -27,7 +27,7 @@ class ConsoleInteraction:
     def step(self, n: int, total: int, title: str) -> None:
         print(f"\n[{n}/{total}] {title}", file=self.out)
 
-    def confirm(self, question: str, default: bool = False) -> bool:
+    def confirm(self, question: str, default: bool = False, kind: str = "") -> bool:
         hint = "[Y/n]" if default else "[y/N]"
         if self.yes:
             print(f"{question} {hint} y（--yes）", file=self.out)

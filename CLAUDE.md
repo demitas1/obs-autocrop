@@ -1,11 +1,11 @@
 # CLAUDE.md
 
-設計方針・仕様の正は [PLAN.md](PLAN.md)。作業前に必ず 0章（実装方針）と 13章（実験結果記録）を確認する。Phase 2 の構成（モジュール・クラス、統合フロー、判定）は [docs/DESIGN_phase2.md](docs/DESIGN_phase2.md)。
+設計方針・仕様の正は [PLAN.md](PLAN.md)。作業前に必ず 0章（実装方針）と 13章（実験結果記録）を確認する。Phase 2 の構成（モジュール・クラス、統合フロー、判定）は [docs/DESIGN_phase2.md](docs/DESIGN_phase2.md)、Phase 3（GUI）の設計は [docs/DESIGN_phase3.md](docs/DESIGN_phase3.md)。
 
 ## 進め方
 - Phase 1 の実験は E0 → E3 → E2 → E1 → E4 → P0 → P2 → P1 → P3 の順。進捗は PLAN.md 13章を参照（すべて完了。Phase 1 完了。PLAN.md 12章・15章）。
 - 実験で「要確認」を確定させたら、13章に追記し、該当する本文も更新する。本文と実環境が違えば実環境を正とする。
-- `experiments/` は薄く保ち、ロジックは `src/obs_autocrop/{obsctl,platforms,vision}` に置く。Phase 2 の手順（計測・適用・確認・統合フロー）は `app/`、CLI は `cli/`（表示と確認だけ。`app/` は `print`/`input` を使わず `Interaction` を通す）。
+- `experiments/` は薄く保ち、ロジックは `src/obs_autocrop/{obsctl,platforms,vision}` に置く。Phase 2 の手順（計測・適用・確認・統合フロー）は `app/`、CLI は `cli/`（表示と確認だけ。`app/` は `print`/`input` を使わず `Interaction` を通す）。GUI（Phase 3）は `gui/`（表示と状態管理だけ。重い処理はワーカースレッド、OBS の操作は作業スレッド 1 本に集める。Qt に依存しない計算は `app/` に置く）。
 - OS 依存処理は `platforms/` に閉じ込め、共通層から `pyudev` や `v4l2-ctl` を直接使わない（PLAN.md 3.1）。
 - 外部依存のない部分には pytest の単体テストを書く。
 
@@ -34,6 +34,7 @@
 .venv/bin/obs-autocrop apply|verify [--mode bbox|perspective]|layout [--anchor A]|perspective status|install|reinstall|on|off|remove|restore [FILE|--list]   # OBS 起動中。変更系は確認あり（--yes で省略）
 .venv/bin/obs-autocrop run [--no-launch] [--write] [--no-verify] [--no-layout] [--no-adjust] [--transition|--no-transition]   # 統合フロー（OBS 終了中から。既定では OBS を起動し、最後に微調整モード）
 .venv/bin/obs-autocrop adjust   # 微調整モード（x+2 / w-10 / set X Y W H / reset / save / q）
+.venv/bin/obs-autocrop gui [--mock]   # GUI（Phase 3、docs/manual-test-gui.md）。--mock は画面モック（OBS・カメラに触れない）
 .venv/bin/python experiments/e0_inspect.py   # 実環境の検査（読み取り専用）
 .venv/bin/python experiments/e1_websocket.py status|probe --yes|live --yes   # websocket（probe/live は OBS を一時変更）
 .venv/bin/python experiments/e2_scene_file.py inspect|set-device --mode M [--write]|restore BACKUP [--write]|verify   # シーンファイル
@@ -50,10 +51,10 @@ python3 tools/rtmp_sink.py analyze FILE              # 映像ファイルのタ�
 .venv/bin/python tools/fix_scale_ref.py [--write]    # キャンバス変更後の scale_ref 修正（OBS 終了中）
 ```
 実験の出力は `experiments/out/`（git 管理外）。
-使い方・手動テストの手順は `docs/manual-test.md`（CLI）。Phase 1 の実験スクリプト版は `docs/manual-test-phase1.md`。
+使い方・手動テストの手順は `docs/manual-test.md`（CLI）と `docs/manual-test-gui.md`（GUI）。Phase 1 の実験スクリプト版は `docs/manual-test-phase1.md`。
 
-## 現状のメモ（2026-11-23）
-- Phase 1（E0〜E4、射影補正の基礎技術確認 P0〜P3）完了。**Phase 2（CLI `obs-autocrop` と統合フロー、段階 2-1〜2-6）完了（2026-11-23）**。作業ブランチ `work/phase2` は main にマージ済み。次は Phase 3（PyQt6 の GUI、PLAN.md 10章。四隅の手動微調整を含む）。リポジトリは GitHub（`origin` = `demitas1/obs-autocrop`、公開）にもある。
+## 現状のメモ（2026-11-28）
+- Phase 1（E0〜E4、射影補正の基礎技術確認 P0〜P3）完了。Phase 2（CLI `obs-autocrop` と統合フロー、段階 2-1〜2-6）完了（2026-11-23）。**Phase 3（PyQt6 の GUI `obs-autocrop gui`、段階 3-1〜3-8）完了（2026-11-28）**: 設計 docs/DESIGN_phase3.md、操作の流れの決定 docs/UI_FLOW_phase3.md、使い方 docs/manual-test-gui.md。作業ブランチ `work/phase3` は main にマージ。リポジトリは GitHub（`origin` = `demitas1/obs-autocrop`、公開）にもある。
 - obs-shaderfilter 2.6.1 を `~/.config/obs-studio/plugins/` に導入済み。カメラのソースのフィルタは `[0] Perspective`（`shader_filter`、v1）→ `[1] Crop/Pad` → `[2] Color Correction`（彩度 −0.34）。
 - シーン `Scene` の構成（2026-11-16 ユーザー変更）: 下から `Image: bg: test 1`（背景画像、2 倍、(0,0)）、`Video Capture Device (V4L2)`（配置は下記）。以前のテスト用の `Image` ソースは削除済み（`p0_shaderfilter.py` は `--source` 必須に変更）。
 - OBS は台形補正を適用した状態（2026-11-23、`obs-autocrop run`）: Perspective に行列が有効、Crop/Pad は R（x=753 y=64 w=2142 h=1529）、配置は top-center（(407,0)-(3432,2160)）。状態ファイルは `~/.local/state/obs-autocrop/`（`obs-autocrop restore --list` でスナップショット一覧）。

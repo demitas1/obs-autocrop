@@ -1,18 +1,29 @@
 # obs-autocrop
 
-ArUco マーカーで OBS のカメラ映像を計測し、台形補正（射影補正）・クロップ・シーン内の配置を自動で行うツール（CLI `obs-autocrop`）。
-設計方針は [PLAN.md](PLAN.md)、CLI の設計は [docs/DESIGN_phase2.md](docs/DESIGN_phase2.md) を参照。
+ArUco マーカーで OBS のカメラ映像を計測し、台形補正（射影補正）・クロップ・シーン内の配置を自動で行うツール（CLI `obs-autocrop` と GUI `obs-autocrop gui`）。
+設計方針は [PLAN.md](PLAN.md)、CLI の設計は [docs/DESIGN_phase2.md](docs/DESIGN_phase2.md)、GUI の設計は [docs/DESIGN_phase3.md](docs/DESIGN_phase3.md)（操作の流れは [docs/UI_FLOW_phase3.md](docs/UI_FLOW_phase3.md)）を参照。
 
 ## セットアップ
 
 ```sh
 python3 -m venv .venv
-.venv/bin/pip install -e '.[dev]'        # GUI (Phase 3) も使う場合は '.[dev,gui]'
+.venv/bin/pip install -e '.[dev,gui]'    # GUI を使わない場合は '.[dev]'
 cp config.example.toml config.toml       # 環境に合わせて編集
 .venv/bin/pytest
 ```
 
 システム側の前提: Ubuntu 22.04 / 24.04、OBS Studio 28 以降、`v4l-utils`。台形補正を使う場合は obs-shaderfilter（[docs/install-shaderfilter.md](docs/install-shaderfilter.md)）。
+
+## 使い方（GUI）
+
+```sh
+obs-autocrop gui          # GUI（PyQt6。extras gui が必要）
+obs-autocrop gui --mock   # 画面だけ（OBS・カメラ・設定ファイルに触れない）
+```
+
+カメラのプレビュー（マーカーの検出を重ねる）→ 計測 → OBS の起動 → 適用 → 確認 → 微調整（映す範囲のスピンボックス、台形補正の四隅のドラッグ）を 1 つの画面で行う。
+OBS の出力のプレビュー（グリッド付き）、取り消し（直前の操作・作業の開始時）、マーカーの生成、シーンファイルの書き込みも GUI からできる。
+手順は **[docs/manual-test-gui.md](docs/manual-test-gui.md)**。
 
 ## 使い方（CLI）
 

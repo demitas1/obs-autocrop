@@ -109,18 +109,24 @@ class RunFlow:
         if not write:
             self.ui.info("（--write を付けると書き込みます。書き込みは OBS の終了中に行い、事前にバックアップします）")
             return changes, None
-        if not self.ui.confirm("シーンファイルを書き換えます（バックアップを取ります）。続けますか", default=False):
+        if not self.ui.confirm("シーンファイルを書き換えます（バックアップを取ります）。続けますか", default=False,
+                               kind="scene_write"):
             raise Cancelled("中止しました")
+        return changes, self.write_scene(sc)
+
+    def write_scene(self, sc: SceneCollection) -> Path:
+        """バックアップを取ってから書き込む（OBS の起動中は SceneCollection.save が拒否する）。"""
         backup = sc.save(write=True, is_obs_running=self.platform.obs_process.is_running,
                          backup_dir=self.store.root / "backups")
         self.ui.info(f"書き込みました。バックアップ: {backup}")
-        return changes, backup
+        self.store.log({"cmd": "scene_write", "path": str(sc.path), "backup": str(backup)})
+        return backup
 
     # ------------------------------------------------------------ OBS の起動と接続
 
     def start_obs(self, launch: bool, timeout: float):
         if launch:
-            if not self.ui.confirm("OBS を起動します。続けますか", default=True):
+            if not self.ui.confirm("OBS を起動します。続けますか", default=True, kind="launch_obs"):
                 raise Cancelled("中止しました")
             self.launcher.launch()
             self.ui.info(f"OBS を起動しました（出力: {self.launcher.log_path}）")
@@ -150,11 +156,12 @@ class RunFlow:
         st = pf.status()
         if not st.exists:
             if not self.ui.confirm(f"射影補正のフィルタ {pf.name!r} がありません。追加しますか（シーンコレクションが変わります）",
-                                   default=False):
+                                   default=False, kind="perspective_filter"):
                 raise Cancelled("中止しました（perspective install で追加できます）")
             pf.install(enabled=True, outside_black=self.cfg.perspective.outside_black)
         elif not st.up_to_date:
-            if not self.ui.confirm(f"{pf.name!r} のシェーダーの版が古い（{st.version}）です。作り直しますか", default=False):
+            if not self.ui.confirm(f"{pf.name!r} のシェーダーの版が古い（{st.version}）です。作り直しますか", default=False,
+                                   kind="perspective_filter"):
                 raise Cancelled("中止しました（perspective reinstall で作り直せます）")
             pf.reinstall()
         self.ui.info(f"射影補正のフィルタ: OK（{pf.status().version}）")

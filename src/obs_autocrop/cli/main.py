@@ -119,6 +119,10 @@ def build_parser() -> argparse.ArgumentParser:
     add_transition(p)
     p.set_defaults(func=commands.adjust)
 
+    p = sub.add_parser("gui", help="GUI を開く（Phase 3、作成中）")
+    p.add_argument("--mock", action="store_true", help="機能なしの画面モック（OBS・カメラに触れない。デザインレビュー用）")
+    p.set_defaults(func=commands.gui)
+
     p = sub.add_parser("restore", help="適用前の状態（スナップショット）に戻す（OBS 起動中）")
     p.add_argument("file", nargs="?", type=Path, help="スナップショットのファイル（省略時は最新）")
     p.add_argument("--list", action="store_true", help="スナップショットの一覧を表示する")

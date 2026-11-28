@@ -82,6 +82,7 @@ class ObsStatus:
     recording: bool = False
     streaming: bool = False
     notes: list[str] = field(default_factory=list)
+    item_flip: tuple[bool, bool] | None = None   # シーンアイテムの反転（scale の符号。左右, 上下）
 
     @property
     def layout_matches(self) -> bool | None:
@@ -141,11 +142,12 @@ class ObsSession:
             pst = self.perspective.status()
             if pst.matrix is not None:
                 ident = bool(np.allclose(pst.matrix, np.eye(3), atol=1e-9))
-        ibox = lbox = None
+        ibox = lbox = flip = None
         note = ""
         try:
             ref = self.ws.find_scene_item(self.source)
             t = self.ws.get_item_transform(ref)
+            flip = (float(t["scaleX"]) < 0, float(t["scaleY"]) < 0)
             ibox = item_box(t)
             canvas = self.ws.canvas_size()
             _, lbox = plan_layout(t, canvas, self.cfg.layout.anchor)
@@ -165,7 +167,8 @@ class ObsSession:
             notes.append(f"シェーダーのエラー: {pst.last_error.strip()}")
         return ObsStatus(v.get("obsVersion", ""), v.get("obsWebSocketVersion", ""), self.ws.studio_mode(),
                          canvas, self.source, size, filters, order, crop, crop_enabled, pst, ident,
-                         ibox, note, lbox, bool(out.get("rec_active")), bool(out.get("stream_active")), notes)
+                         ibox, note, lbox, bool(out.get("rec_active")), bool(out.get("stream_active")), notes,
+                         flip)
 
     # ------------------------------------------------------------ 2-3: 整合チェック・スナップショット
 
