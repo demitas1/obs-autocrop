@@ -26,10 +26,10 @@ import numpy as np
 from PyQt6.QtCore import QTimer
 from PyQt6.QtWidgets import QInputDialog, QMessageBox
 
-from obs_autocrop.app import markers as amk
 from obs_autocrop.app import corners as acorners
-from obs_autocrop.app.corners import current_quad
+from obs_autocrop.app import markers as amk
 from obs_autocrop.app.apply import Applier, ApplyResult
+from obs_autocrop.app.corners import current_quad
 from obs_autocrop.app.errors import Cancelled, ConsistencyError, exit_code
 from obs_autocrop.app.live import LiveInfo, LivePreview
 from obs_autocrop.app.measure import Measurer, MeasureResult
@@ -46,6 +46,7 @@ from obs_autocrop.gui.preview import CYAN, GREEN, RED, YELLOW, Overlay
 from obs_autocrop.gui.state import State, steps
 from obs_autocrop.gui.workers import CameraPreviewWorker, ObsPreviewWorker, TaskRunner
 from obs_autocrop.models import CropRect
+from obs_autocrop.obsctl.scene_file import SceneCollection
 
 CONNECTED_STATES = (State.CONNECTED, State.EDITING_CORNERS)
 OBS_POLL_MS = 2000
@@ -78,6 +79,7 @@ class Controller:
         self.obs_preview_fps = 3.0
         self.anchor = cfg.layout.anchor
         win.anchorChanged.connect(self.on_anchor_changed)
+        self.flip = (False, False)                          # 表示の反転（OBS のシーンアイテムに合わせる）
         # 作業（GUI の起動から閉じるまで）の記録: 取り消しと段階の表示に使う
         self.start_snapshot: Path | None = None             # 最初に OBS を変える直前の状態
         self.undo_stack: list[tuple[str, Path]] = []        # (操作の種類, その操作の直前のスナップショット)
@@ -224,6 +226,29 @@ class Controller:
             self.show_record(self.record)
         self.set_state(self.idle_state())
         w.log(f"設定: {cfg.path}  状態ファイル: {self.store.root}")
+        self.set_flip(self.flip_from_scene_file(), "シーンファイル")
+
+    def flip_from_scene_file(self) -> tuple[bool, bool] | None:
+        """OBS の終了中でも表示の向きを OBS に合わせるため、シーンファイルからシーンアイテムの反転を読む。"""
+        try:
+            path = self.platform.obs_paths.collection_path(self.cfg.obs.collection or None)
+            return SceneCollection.load(path).item_flip(self.cfg.target.source_name, self.cfg.obs.scene or None)
+        except (OSError, LookupError, ValueError):
+            return None
+
+    FLIP_LABELS = {(True, True): "180° 回転", (True, False): "左右反転", (False, True): "上下反転"}
+
+    def set_flip(self, flip: tuple[bool, bool] | None, source: str) -> None:
+        """プレビュー（カメラ・計測結果・OBS 出力・台形補正）を OBS のシーンアイテムと同じ向きで表示する。"""
+        if flip is None or tuple(flip) == self.flip:
+            return
+        self.flip = tuple(flip)
+        w = self.win
+        for v in (w.camera_view, w.measured_view, w.obs_view, w.corner_editor):
+            v.set_flip(*self.flip)
+        label = self.FLIP_LABELS.get(self.flip)
+        w.log(f"表示の向き: OBS のシーンアイテムに合わせて{label}して表示します（{source}。計測・確認の座標は変わりません）"
+              if label else f"表示の向き: 反転なし（{source}）")
 
     def show_record(self, rec: MeasurementRecord) -> None:
         w = self.win
@@ -284,6 +309,7 @@ class Controller:
 
     def show_obs_status(self, st: ObsStatus, *, log: bool = True) -> None:
         self.obs_status = st
+        self.set_flip(st.item_flip, "OBS")
         self.win.set_status(obs=f"接続済み（OBS {st.obs_version}"
                             + ("、Studio モード" if st.studio_mode else "")
                             + ("、録画中" if st.recording else "") + ("、配信中" if st.streaming else "") + "）")

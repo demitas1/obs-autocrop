@@ -54,6 +54,21 @@ class SceneCollection:
             raise LookupError(f"source not found: {uuid or name!r}")
         return hits[0]
 
+    def item_flip(self, source_name: str, scene: str | None = None) -> tuple[bool, bool] | None:
+        """ソースを置いたシーンアイテムの反転（scale の符号。左右, 上下）。見つからなければ None。
+
+        カメラを逆さに設置した場合、OBS ではシーンアイテムの負のスケールで戻す（180° = 左右・上下とも負）。
+        scene を指定すればそのシーンを優先する。
+        """
+        scenes = [s for s in self.data.get("sources", []) if s.get("id") == "scene"]
+        scenes.sort(key=lambda s: s.get("name") != scene)
+        for sc in scenes:
+            for it in sc.get("settings", {}).get("items", []):
+                if it.get("name") == source_name:
+                    sx, sy = (float(it.get("scale", {}).get(k, 1.0)) for k in ("x", "y"))
+                    return sx < 0, sy < 0
+        return None
+
     @staticmethod
     def find_filter(source: dict, name: str) -> dict:
         for f in source.get("filters", []):

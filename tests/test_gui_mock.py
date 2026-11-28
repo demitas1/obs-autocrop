@@ -235,3 +235,39 @@ def test_apply_dialog_transition_only_when_streaming(qtbot):
     d2.transition_box.setChecked(False)
     assert d2.transition_box.isVisibleTo(d2) and not d2.skip_box.isVisibleTo(d2)
     assert d2.choice() == dialogs.ApplyChoice("top-left", False)
+
+
+def test_preview_flip_maps_coordinates_and_image(qtbot):
+    import numpy as np
+    from obs_autocrop.gui.preview import PreviewView
+    v = PreviewView()
+    qtbot.addWidget(v)
+    v.resize(400, 200)
+    img = np.zeros((100, 200, 3), np.uint8)
+    img[0, 0] = (0, 0, 255)                                                  # 左上の画素（BGR の赤）
+    v.set_image(img)
+    tl = v.to_widget(0, 0)
+    v.set_flip(True, True)                                                   # 180°
+    br = v.to_widget(0, 0)
+    assert br.x() > 390 and br.y() > 190 and tl.x() < 10 and tl.y() < 10
+    x, y = v.to_image(v.to_widget(12.3, 45.6))
+    assert abs(x - 12.3) < 1e-9 and abs(y - 45.6) < 1e-9                    # 往復で戻る
+    assert v._shown.pixelColor(199, 99).red() == 255                         # 画像も反転して表示
+    assert [v.display_corner(i) for i in range(4)] == [2, 3, 0, 1]
+    v.set_flip(True, False)
+    assert [v.display_corner(i) for i in range(4)] == [1, 0, 3, 2]
+
+
+def test_corner_editor_keys_follow_screen_when_flipped(win, qtbot):
+    img, quad = synthetic_frame(640, 360)
+    ed = win.corner_editor
+    ed.resize(640, 360)
+    ed.set_image(img)
+    ed.set_corners(quad)
+    ed.set_flip(True, True)
+    win.set_state(State.EDITING_CORNERS, perspective=True, has_measurement=True)
+    ed.active = 0
+    x, y = ed.corners[0]
+    qtbot.keyClick(ed, Qt.Key.Key_Right)                                     # 画面で右 = 画像の座標では左
+    qtbot.keyClick(ed, Qt.Key.Key_Up)
+    assert ed.corners[0] == (x - 1, y + 1)

@@ -460,3 +460,22 @@ def test_invalid_corners_do_not_touch_obs(qtbot, tmp_path, asked):
     qtbot.waitUntil(lambda: "この四隅では補正できません" in win.log_view.toPlainText(), timeout=5000)
     assert np.allclose(obs_matrix(obs), m) and [k for k, _ in c.undo_stack] == ["apply"] and not c.corners_dirty
     c.shutdown()
+
+
+# ---------------------------------------------------------------- 表示の向き（OBS のシーンアイテムの反転）
+
+def test_views_follow_obs_item_flip(qtbot, tmp_path, asked):
+    scene = tmp_path / "scene.json"
+    shutil.copy(FIXTURE, scene)
+    win, c, plat = start(qtbot, tmp_path, fake_obs(), running=False, scene=scene)
+    views = (win.camera_view, win.measured_view, win.obs_view, win.corner_editor)
+    assert c.flip == (True, True) and all(v.flip == (True, True) for v in views)   # OBS の終了中: シーンファイルから
+    assert "180° 回転" in win.log_view.toPlainText()
+    obs = fake_obs()
+    obs.transform = {**obs.transform, "scaleX": 1.3, "scaleY": 1.3}          # OBS 側で反転をやめた
+    (tmp_path / "b").mkdir()
+    win2, c2, _ = start(qtbot, tmp_path / "b", obs, scene=scene)
+    connected(qtbot, c2)
+    assert c2.flip == (False, False) and win2.obs_view.flip == (False, False)   # 接続中: OBS の値
+    c.shutdown()
+    c2.shutdown()

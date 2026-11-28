@@ -4,6 +4,8 @@ PreviewView: 画像を縦横比を保って表示し、重ね書き（多角形�
 CornerEditor: PreviewView に四隅のハンドル（ドラッグ・矢印キー）と拡大鏡を加える。
 
 座標はすべて画像の画素座標（画素中心が整数）で持ち、表示のときだけウィジェットの座標に変換する。
+表示の反転（set_flip）: OBS のシーンアイテムの反転（カメラを逆さに設置した場合の 180° など）に合わせて、画像と重ね書きを
+反転して表示する。座標は反転前の画像の座標のまま（変換は to_widget / to_image だけで行う）。
 """
 
 from __future__ import annotations
@@ -51,11 +53,25 @@ class PreviewView(QWidget):
         self.grid_divisions = 8
         self.badge = ""
         self.placeholder = placeholder
+        self.flip = (False, False)          # 表示の反転（左右, 上下）
+        self._shown: QImage | None = None   # 表示する画像（反転後）
 
     # ------------------------------------------------------------ データ
 
     def set_image(self, img) -> None:
         self.image = img if isinstance(img, QImage) or img is None else to_qimage(img)
+        self._update_shown()
+
+    def set_flip(self, horizontal: bool, vertical: bool) -> None:
+        self.flip = (bool(horizontal), bool(vertical))
+        self._update_shown()
+
+    def _update_shown(self) -> None:
+        img, (fx, fy) = self.image, self.flip
+        if img is None or img.isNull() or not (fx or fy):
+            self._shown = img
+        else:
+            self._shown = img.mirrored(fx, fy)
         self.update()
 
     def set_overlays(self, overlays: list[Overlay]) -> None:
@@ -80,13 +96,28 @@ class PreviewView(QWidget):
         s = min(self.width() / iw, self.height() / ih)
         return s, (self.width() - iw * s) / 2, (self.height() - ih * s) / 2
 
+    def to_display(self, x: float, y: float) -> tuple[float, float]:
+        """画像の座標 → 表示（反転後）の画像の座標。画素中心の規約なので i → (W - 1) - i。逆変換も同じ式。"""
+        if self.image is None:
+            return x, y
+        fx, fy = self.flip
+        return ((self.image.width() - 1 - x) if fx else x), ((self.image.height() - 1 - y) if fy else y)
+
     def to_widget(self, x: float, y: float) -> QPointF:
         s, ox, oy = self._fit()
+        x, y = self.to_display(x, y)
         return QPointF(ox + (x + 0.5) * s, oy + (y + 0.5) * s)
 
     def to_image(self, p: QPointF) -> tuple[float, float]:
         s, ox, oy = self._fit()
-        return (p.x() - ox) / s - 0.5, (p.y() - oy) / s - 0.5
+        return self.to_display((p.x() - ox) / s - 0.5, (p.y() - oy) / s - 0.5)
+
+    def display_corner(self, i: int) -> int:
+        """画像の四隅の番号（左上・右上・右下・左下）→ 画面で見える位置の番号。"""
+        top, left = i in (0, 1), i in (0, 3)
+        fx, fy = self.flip
+        top, left = top != fy, left != fx
+        return {(True, True): 0, (True, False): 1, (False, False): 2, (False, True): 3}[(top, left)]
 
     # ------------------------------------------------------------ 描画
 
@@ -100,7 +131,7 @@ class PreviewView(QWidget):
             return
         s, ox, oy = self._fit()
         target = QRectF(ox, oy, self.image.width() * s, self.image.height() * s)
-        p.drawImage(target, self.image)
+        p.drawImage(target, self._shown)
         if self.grid:
             self._draw_grid(p, target)
         for o in self.overlays:
@@ -225,7 +256,8 @@ class CornerEditor(PreviewView):
                 return
             return super().keyPressEvent(e)
         x, y = self.corners[self.active]
-        self._move(self.active, x + d[0], y + d[1])
+        fx, fy = self.flip                       # 矢印キーは画面で見える向きに動かす
+        self._move(self.active, x + (-d[0] if fx else d[0]), y + (-d[1] if fy else d[1]))
 
     def focusNextPrevChild(self, nxt: bool) -> bool:   # Tab で角を切り替える
         return False if self.active is not None else super().focusNextPrevChild(nxt)
@@ -246,23 +278,25 @@ class CornerEditor(PreviewView):
                 p.setBrush(QColor(230, 60, 60, 200) if on else QColor(240, 200, 40, 120))
                 p.drawEllipse(q, self.HANDLE_PX, self.HANDLE_PX)
                 p.setBrush(Qt.BrushStyle.NoBrush)
-                p.drawText(q + QPointF(self.HANDLE_PX + 3, -self.HANDLE_PX), names[i])
+                p.drawText(q + QPointF(self.HANDLE_PX + 3, -self.HANDLE_PX), names[self.display_corner(i)])
             if self.active is not None and self.image is not None:
                 self._draw_magnifier(p, self.active)
 
     def _draw_magnifier(self, p: QPainter, i: int) -> None:
         x, y = self.corners[i]
+        dx, dy = self.to_display(x, y)                  # 表示（反転後）の画像から切り出す
         half = self.MAG_PX / self.MAG_ZOOM / 2          # 画像の px
-        src = QRectF(x + 0.5 - half, y + 0.5 - half, 2 * half, 2 * half)
-        # 角と反対側の隅に置く
-        right = i in (0, 3)
-        bottom = i in (0, 1)
+        src = QRectF(dx + 0.5 - half, dy + 0.5 - half, 2 * half, 2 * half)
+        # 画面で見える角と反対側の隅に置く
+        k = self.display_corner(i)
+        right = k in (0, 3)
+        bottom = k in (0, 1)
         dst = QRectF(self.width() - self.MAG_PX - 8 if right else 8,
                      self.height() - self.MAG_PX - 8 if bottom else 8, self.MAG_PX, self.MAG_PX)
         p.save()
         p.setRenderHint(QPainter.RenderHint.SmoothPixmapTransform, False)
         p.fillRect(dst, QColor(0, 0, 0))
-        p.drawImage(dst, self.image, src)
+        p.drawImage(dst, self._shown, src)
         p.setPen(QPen(RED, 1))
         c = dst.center()
         p.drawLine(QPointF(dst.left(), c.y()), QPointF(dst.right(), c.y()))
@@ -270,5 +304,5 @@ class CornerEditor(PreviewView):
         p.setPen(QPen(WHITE, 2))
         p.drawRect(dst)
         p.drawText(dst.adjusted(4, 2, 0, 0), Qt.AlignmentFlag.AlignLeft | Qt.AlignmentFlag.AlignTop,
-                   f"{('左上', '右上', '右下', '左下')[i]}  ({x:.1f}, {y:.1f})  ×{self.MAG_ZOOM}")
+                   f"{('左上', '右上', '右下', '左下')[k]}  ({x:.1f}, {y:.1f})  ×{self.MAG_ZOOM}")
         p.restore()

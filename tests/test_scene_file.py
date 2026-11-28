@@ -213,3 +213,10 @@ def test_rebase_scale_ref_refuses_unexpected(scene_path):
     sc.find_source("Scene")["settings"]["items"][0]["scale_rel"]["x"] = 0.1
     with pytest.raises(ValueError):
         rebase_scale_ref(sc.data)
+
+
+def test_item_flip_from_scene_items():
+    sc = SceneCollection.load(FIXTURE)
+    assert sc.item_flip("Video Capture Device (V4L2)") == (True, True)       # 逆さに設置したカメラ（負のスケール）
+    assert sc.item_flip("Image") == (False, False)
+    assert sc.item_flip("no such source") is None
