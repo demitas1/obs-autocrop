@@ -190,6 +190,7 @@ class ApplyInfo:
     studio: bool = False
     output_active: bool = False      # 配信中・録画中
     layout: bool = True              # [layout] enabled
+    unsaved_adjust: bool = False     # 映す範囲の微調整を保存していない
 
 
 class ApplyDialog(QDialog):
@@ -211,6 +212,9 @@ class ApplyDialog(QDialog):
         form.addRow("配置", self.anchor if info.layout else QLabel("しない（[layout] enabled = false）"))
         lay.addLayout(form)
         notes = []
+        if info.unsaved_adjust:
+            notes.append("映す範囲の微調整を保存していません。適用すると計測結果の値（上のクロップ）に置き換わります"
+                         "（残すには先に「保存」）。")
         if info.filter_action == "install":
             notes.append("射影補正のフィルタがないため、カメラのソースの先頭に追加します（シーンコレクションが変わります）。")
         elif info.filter_action == "reinstall":

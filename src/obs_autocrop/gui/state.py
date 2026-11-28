@@ -62,7 +62,7 @@ STEPS = (("preview", "プレビュー"), ("measure", "計測"), ("launch", "OBS 
 
 
 def steps(state: State, *, has_measurement: bool, connected: bool, applied: bool,
-          verdict: str = "") -> list[tuple[str, str, str]]:
+          verdict: str = "", adjusted: bool = False) -> list[tuple[str, str, str]]:
     """段階ごとの (名前, 表示名, 種類)。状態と、このセッションでの操作の記録から決める。"""
     done = {
         "preview": has_measurement,          # 計測結果があればプレビューは済んだものとする
@@ -70,7 +70,7 @@ def steps(state: State, *, has_measurement: bool, connected: bool, applied: bool
         "launch": connected,
         "apply": applied,
         "verify": applied and verdict in ("OK", "OK_SCALED"),
-        "adjust": False,
+        "adjust": adjusted,                  # 映す範囲の微調整（3-6）・四隅の編集（3-7）をした
     }
     current = {State.PREVIEWING: "preview", State.MEASURING: "measure", State.LAUNCHING: "launch",
                State.EDITING_CORNERS: "adjust"}.get(state)

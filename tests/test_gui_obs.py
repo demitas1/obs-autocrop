@@ -282,3 +282,73 @@ def test_close_while_busy_waits(qtbot, tmp_path, asked):
     qtbot.waitUntil(lambda: not c.runner.busy, timeout=5000)
     assert win.close()
     c.shutdown()
+
+
+# ---------------------------------------------------------------- 段階 3-6: 映す範囲の微調整
+
+def applied(qtbot, c):
+    c.on_action("apply")
+    qtbot.waitUntil(lambda: c.applied and c.state == State.CONNECTED, timeout=10000)
+
+
+def test_crop_spins_adjust_obs_and_undo_as_one_step(qtbot, tmp_path, asked):
+    obs = fake_obs()
+    win, c, plat = start(qtbot, tmp_path, obs)
+    c._settle_timer.setInterval(100)
+    connected(qtbot, c)
+    applied(qtbot, c)
+    r = c.record.perspective_rect
+    assert win.crop() == r                                                     # スピンボックスは OBS の値
+    transitions = obs.transitions
+    win.aspect_box.setChecked(False)
+    win.crop_spins["x"].setValue(r.x + 2)
+    win.crop_spins["x"].setValue(r.x + 4)
+    win.crop_spins["w"].setValue(r.w - 10)
+    qtbot.waitUntil(lambda: "映す範囲: " in win.log_view.toPlainText(), timeout=5000)
+    qtbot.waitUntil(lambda: not c.runner.busy, timeout=5000)
+    want = (r.x + 4, r.y, r.w - 10, r.h)
+    assert obs.get_source_size(obs.source) == (r.w - 10, r.h)
+    s = crop_of(obs)
+    assert (s["left"], s["top"], s["cx"], s["cy"]) == want
+    assert [k for k, _ in c.undo_stack] == ["apply", "adjust"]                 # 続けた変更は 1 つの取り消し
+    assert obs.transitions == transitions + 1                                  # 落ち着いたら 1 回だけトランジション
+    assert c.adjusted and c.crop_dirty and {k: v for k, _, v in win.step_items}["adjust"] == "done"
+    assert c.apply_info(c.record).unsaved_adjust
+    c.on_action("restore")                                                     # 微調整を取り消す → 適用直後の R
+    qtbot.waitUntil(lambda: [k for k, _ in c.undo_stack] == ["apply"] and c.state == State.CONNECTED, timeout=5000)
+    assert obs.get_source_size(obs.source) == (r.w, r.h) and win.crop() == r and not c.crop_dirty
+    c.shutdown()
+
+
+def test_crop_reset_and_save(qtbot, tmp_path, asked):
+    obs = fake_obs()
+    win, c, plat = start(qtbot, tmp_path, obs)
+    c._settle_timer.setInterval(50)
+    connected(qtbot, c)
+    applied(qtbot, c)
+    r = c.record.perspective_rect
+    win.aspect_box.setChecked(False)
+    win.crop_spins["y"].setValue(r.y + 6)
+    qtbot.waitUntil(lambda: "映す範囲: " in win.log_view.toPlainText(), timeout=5000)
+    c.on_action("crop_save")
+    qtbot.waitUntil(lambda: "保存しました" in win.log_view.toPlainText(), timeout=5000)
+    saved = c.store.load_measurement()
+    assert saved.perspective_rect.y == r.y + 6 and saved.measured_rect == r and not c.crop_dirty
+    assert c.record == saved and c.state == State.CONNECTED and "adjusted" in saved.label
+    c.on_action("crop_reset")                                                  # 計測した R に戻す
+    qtbot.waitUntil(lambda: crop_of(obs)["top"] == r.y and not c.runner.busy, timeout=5000)
+    assert win.crop() == r and c.crop_dirty
+    c.shutdown()
+
+
+def test_crop_clamped_to_frame(qtbot, tmp_path, asked):
+    obs = fake_obs()
+    win, c, plat = start(qtbot, tmp_path, obs)
+    connected(qtbot, c)
+    applied(qtbot, c)
+    from obs_autocrop.models import CropRect
+    c.on_crop_edited(CropRect(1900, 0, 500, 500))                              # 1920×1080 からはみ出す
+    qtbot.waitUntil(lambda: "clamped" in win.log_view.toPlainText(), timeout=5000)
+    qtbot.waitUntil(lambda: not c.runner.busy, timeout=5000)
+    assert win.crop().x + win.crop().w <= 1920
+    c.shutdown()

@@ -9,6 +9,8 @@
 OBS の出力のプレビュー（別の websocket 接続、グリッド）。
 段階 3-5b（docs/UI_FLOW_phase3.md 6・7章）: 作業の開始時のスナップショットと取り消し（直前・開始時）、閉じるときの確認、
 適用の質問をまとめたダイアログ（Studio モードでは常にトランジション、失敗したら自動で戻す）、段階の表示。
+段階 3-6: 映す範囲の微調整（スピンボックス → 100ms のデバウンス → クロップと配置。続けた変更は 1 つの取り消しにまとめ、
+変更が落ち着いたらトランジション）、計測値に戻す、保存。
 """
 
 from __future__ import annotations
@@ -39,9 +41,12 @@ from obs_autocrop.gui.main_window import ANCHOR_LABELS, MainWindow
 from obs_autocrop.gui.preview import CYAN, GREEN, RED, YELLOW, Overlay
 from obs_autocrop.gui.state import State, steps
 from obs_autocrop.gui.workers import CameraPreviewWorker, ObsPreviewWorker, TaskRunner
+from obs_autocrop.models import CropRect
 
 CONNECTED_STATES = (State.CONNECTED, State.EDITING_CORNERS)
 OBS_POLL_MS = 2000
+CROP_DEBOUNCE_MS = 100       # スピンボックスの変更を OBS に送るまで待つ時間
+ADJUST_SETTLE_MS = 800       # 最後の変更からこの時間たったら微調整の区切り（トランジション・ログ）
 
 
 class Controller:
@@ -78,6 +83,23 @@ class Controller:
         self.apply_choice: dialogs.ApplyChoice | None = None
         self._closing_ok = False
         win.close_guard = self.can_close
+        # 映す範囲の微調整（3-6）
+        self.adjusted = False                               # この作業で微調整した
+        self.crop_dirty = False                             # 微調整を保存していない
+        self._pending_crop: CropRect | None = None
+        self._crop_inflight = False
+        self._adjust_open = False                           # 続けて変更している間（1 つの取り消しにまとめる）
+        self._adjust_push = False
+        self._adjust_transition = False
+        self._crop_timer = QTimer()
+        self._crop_timer.setSingleShot(True)
+        self._crop_timer.setInterval(CROP_DEBOUNCE_MS)
+        self._crop_timer.timeout.connect(self._flush_crop)
+        self._settle_timer = QTimer()
+        self._settle_timer.setSingleShot(True)
+        self._settle_timer.setInterval(ADJUST_SETTLE_MS)
+        self._settle_timer.timeout.connect(self._finish_adjust)
+        win.cropEdited.connect(self.on_crop_edited)
         self.policy = dialogs.ConfirmPolicy()
         self.ui = GuiInteraction(win, self.policy)
         self.ui.logged.connect(win.log)
@@ -107,7 +129,7 @@ class Controller:
     def update_steps(self) -> None:
         connected = self.session is not None
         self.win.set_steps(steps(self.state, has_measurement=self.record is not None, connected=connected,
-                                 applied=self.applied, verdict=self.verdict))
+                                 applied=self.applied, verdict=self.verdict, adjusted=self.adjusted))
         self.win.set_undo_available(connected and bool(self.undo_stack),
                                     connected and self.changed and self.start_snapshot is not None)
 
@@ -235,6 +257,8 @@ class Controller:
                             + ("、Studio モード" if st.studio_mode else "")
                             + ("、録画中" if st.recording else "") + ("、配信中" if st.streaming else "") + "）")
         self._update_obs_info()
+        if st.crop_enabled and st.crop is not None and not self._adjust_open:   # スピンボックスを OBS の値に合わせる
+            self.win.set_crop(st.crop, self.record.frame_size if self.record else None)
         if not log:
             return
         order = "OK" if not st.order_problems else "NG（" + "; ".join(st.order_problems) + "）"
@@ -395,6 +419,8 @@ class Controller:
             "perspective_reinstall": lambda: self.perspective_filter("reinstall"),
             "perspective_remove": lambda: self.perspective_filter("remove"),
             "scene_write": self.scene_write,
+            "crop_reset": self.crop_reset,
+            "crop_save": self.crop_save,
             "open_state_dir": lambda: QMessageBox.information(
                 self.win, "状態ファイルの場所",
                 f"{self.store.root}\n（最新の計測結果、履歴、スナップショット、画像、ログ）"),
@@ -402,7 +428,7 @@ class Controller:
         }
         fn = handlers.get(name)
         if fn is None:
-            self.win.log(f"「{name}」は段階 3-6 以降で組み込みます", "warn")
+            self.win.log(f"「{name}」は段階 3-7 以降で組み込みます", "warn")
             return
         fn()
 
@@ -553,6 +579,7 @@ class Controller:
             self.win.log("OBS に接続していません", "warn")
             return
         session, back = self.session, self.state
+        self._close_adjust()
 
         def task():
             result = fn(session)
@@ -628,7 +655,8 @@ class Controller:
             mode="台形補正（perspective）" if mode == CropMode.PERSPECTIVE else "補正なし（bbox）",
             crop=render.rect(rec.crop_for(mode)), anchor=self.anchor, anchors=dict(ANCHOR_LABELS),
             filter_action=filter_action, studio=bool(st and st.studio_mode),
-            output_active=bool(st and (st.recording or st.streaming)), layout=self.cfg.layout.enabled)
+            output_active=bool(st and (st.recording or st.streaming)), layout=self.cfg.layout.enabled,
+            unsaved_adjust=self.crop_dirty)
 
     def apply(self) -> None:
         rec, mode = self.record, self.cfg.mode
@@ -689,6 +717,7 @@ class Controller:
 
         def done(res: ApplyResult):
             self.applied = True
+            self.crop_dirty = False
             self.verdict = ""
             self.win.set_verdict("")
             for line in render.apply_result(res).splitlines():
@@ -743,7 +772,8 @@ class Controller:
 
     # ------------------------------------------------------------ 取り消し（元に戻す）
 
-    KIND_LABELS = {"apply": "適用", "layout": "配置", "filter": "射影補正のフィルタ", "restore": "一覧からの復元"}
+    KIND_LABELS = {"apply": "適用", "layout": "配置", "filter": "射影補正のフィルタ", "restore": "一覧からの復元",
+                   "adjust": "映す範囲の微調整"}
 
     def undo(self) -> None:
         """直前の操作を取り消す（押すたびに 1 つ前へ）。"""
@@ -766,6 +796,8 @@ class Controller:
             if self.undo_stack and self.undo_stack[-1] == (kind, path):
                 self.undo_stack.pop()
             self.applied = any(k == "apply" for k, _ in self.undo_stack)
+            self.adjusted = any(k == "adjust" for k, _ in self.undo_stack)
+            self.crop_dirty = self.crop_dirty and self.adjusted
             self.verdict = ""
             self.win.set_verdict("")
             self.win.log(f"取り消しました（{label}）: " + "、".join(items), "ok")
@@ -791,7 +823,7 @@ class Controller:
 
         def done(items):
             self.undo_stack.clear()
-            self.changed = self.applied = False
+            self.changed = self.applied = self.adjusted = self.crop_dirty = False
             self.verdict = ""
             self.win.set_verdict("")
             self.win.log("開始時の状態に戻しました: " + "、".join(items), "ok")
@@ -858,6 +890,132 @@ class Controller:
 
         self.obs_task(fn, lambda w: (self.win.log(f"射影補正のフィルタを{w}しました", "ok"),
                                      self.show_obs_status(self.obs_status)), f"射影補正のフィルタを{what}しています…")
+
+    # ------------------------------------------------------------ 映す範囲の微調整（3-6）
+
+    def on_crop_edited(self, rect: CropRect) -> None:
+        """スピンボックスの変更（UI スレッド）。続けて変更している間は 1 つの取り消しにまとめる。"""
+        if self.session is None or self.state != State.CONNECTED:
+            return
+        if not self._adjust_open:
+            self._adjust_open = True
+            self._adjust_push = True
+            self._adjust_transition = self._transition_for("微調整")
+        self._pending_crop = rect
+        self._settle_timer.stop()
+        self._crop_timer.start()
+
+    def _flush_crop(self) -> None:
+        """待っている変更を OBS に送る（作業スレッド）。送っている間の変更は、終わってから最後の値だけ送る。"""
+        if self._crop_inflight or self._pending_crop is None or self.session is None:
+            return
+        rect, self._pending_crop = self._pending_crop, None
+        session, push = self.session, self._adjust_push
+        self._adjust_push = False
+        frame = self.record.frame_size if self.record else None
+        anchor, layout = self.anchor, self.cfg.layout.enabled
+
+        def fn():
+            if push:
+                self._push(session, "adjust")
+            clamped, warnings = rect.clamp(*frame) if frame else (rect, [])
+            size = session.set_crop(clamped)
+            lo = session.layout(anchor, transition=False) if layout else None
+            return clamped, tuple(size), warnings, lo
+
+        def done(r):
+            self._crop_inflight = False
+            clamped, size, warnings, _ = r
+            if clamped != rect and self._pending_crop is None:
+                self.win.set_crop(clamped)
+            for w in warnings:
+                self.win.log(w, "warn")
+            if self.obs_status is not None:
+                self.obs_status.crop, self.obs_status.source_size, self.obs_status.crop_enabled = clamped, size, True
+                self._update_obs_info()
+            self.adjusted = self.crop_dirty = True
+            self.update_steps()
+            if self._pending_crop is not None:
+                self._flush_crop()
+            else:
+                self._settle_timer.start()
+
+        def err(exc):
+            self._crop_inflight = False
+            self._pending_crop = None
+            self._close_adjust()
+            self.show_error(exc)
+
+        self._crop_inflight = True
+        self.runner.submit(fn, done, err)
+
+    def _finish_adjust(self) -> None:
+        """変更が落ち着いた: ログに残し、Studio モードならトランジションする。"""
+        if self._crop_inflight or self._pending_crop is not None:
+            self._settle_timer.start()
+            return
+        transition, self._adjust_transition = self._adjust_transition, False
+        self._adjust_open = False
+        c = self.win.crop()
+        self.win.log(f"映す範囲: x={c.x} y={c.y} w={c.w} h={c.h}（保存していません。「保存」で計測結果に保存）")
+        if transition and self.session is not None:
+            session = self.session
+            self.runner.submit(lambda: session.ws.trigger_studio_transition(), None,
+                               lambda e: self.win.log(f"トランジションに失敗しました: {e}", "warn"))
+
+    def _close_adjust(self) -> None:
+        """ほかの操作を始める前に、微調整の区切りをつける（待っている変更は捨てない: 先に送る）。"""
+        self._crop_timer.stop()
+        self._settle_timer.stop()
+        if self._pending_crop is not None and not self._crop_inflight:
+            self._flush_crop()
+        self._adjust_open = False
+        self._adjust_transition = False
+
+    def measured_crop(self) -> CropRect | None:
+        rec = self.record
+        if rec is None:
+            return None
+        return rec.measured_rect if self.perspective and rec.perspective else rec.bbox
+
+    def crop_reset(self) -> None:
+        """計測値（台形補正なら計測した R、補正なしなら外接矩形）に戻す。"""
+        rect = self.measured_crop()
+        if rect is None:
+            self.win.log("計測結果がありません", "warn")
+            return
+        self.win.set_crop(rect)
+        self.win.log(f"計測値に戻します: x={rect.x} y={rect.y} w={rect.w} h={rect.h}")
+        self.on_crop_edited(rect)
+
+    def crop_save(self) -> None:
+        """今の映す範囲を計測結果として保存する（次の適用で使われる。CLI の adjust の save と同じ）。"""
+        rec = self.record
+        if rec is None:
+            self.win.log("計測結果がありません", "warn")
+            return
+        rect, mode = self.win.crop(), self.cfg.mode
+        try:
+            new = rec.with_crop(mode, rect)
+        except StoreError as e:
+            self.show_error(e)
+            return
+        store = self.store
+
+        def fn():
+            path = store.save_measurement(new)
+            store.log({"cmd": "adjust-save", "mode": mode.value, "rect": vars(rect), "history": str(path), "gui": True})
+            return store.load_measurement(path), path
+
+        def done(r):
+            self.record, path = r
+            self.crop_dirty = False
+            self.show_record(self.record)
+            self.win.log(f"保存しました: x={rect.x} y={rect.y} w={rect.w} h={rect.h}（次の適用で使われます。{path}）", "ok")
+            self.set_state(back)
+
+        back = self.state
+        self.run(fn, done=done, back=back, message="保存しています…")
 
     # ------------------------------------------------------------ 閉じる
 
