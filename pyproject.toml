@@ -25,7 +25,7 @@ obs-autocrop = "obs_autocrop.cli.main:main"
 
 [project.optional-dependencies]
 gui = ["PyQt6"]
-dev = ["pytest"]
+dev = ["pytest", "pytest-qt"]
 
 [tool.setuptools.packages.find]
 where = ["src"]

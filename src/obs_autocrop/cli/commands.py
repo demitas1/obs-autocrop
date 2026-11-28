@@ -435,3 +435,16 @@ def adjust(ctx: Context, args) -> int:
         snap = store.save_snapshot(session.snapshot())
         ctx.ui.info(f"開始前の状態: {snap}")
         return adjust_loop(ctx, session, rec, mode, args.anchor, _transition(args))
+
+
+# ---------------------------------------------------------------- Phase 3: GUI
+
+def gui(ctx: Context, args) -> int:
+    try:
+        from obs_autocrop.gui.app import main as gui_main
+    except ImportError as e:
+        raise ConfigError(f"GUI には PyQt6 が必要です: pip install -e '.[gui]'（{e}）") from e
+    try:
+        return gui_main([], mock=args.mock)
+    except NotImplementedError as e:
+        raise ConfigError(str(e)) from e
