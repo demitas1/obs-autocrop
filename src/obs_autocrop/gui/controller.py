@@ -11,6 +11,8 @@ OBS の出力のプレビュー（別の websocket 接続、グリッド）。
 適用の質問をまとめたダイアログ（Studio モードでは常にトランジション、失敗したら自動で戻す）、段階の表示。
 段階 3-6: 映す範囲の微調整（スピンボックス → 100ms のデバウンス → クロップと配置。続けた変更は 1 つの取り消しにまとめ、
 変更が落ち着いたらトランジション）、計測値に戻す、保存。
+段階 3-7: 台形補正の手動調整（四隅のドラッグ → 100ms のデバウンス → R と行列を計算し直して OBS へ。続けた変更は 1 つの
+取り消し。確認は動かした四隅で行う）、計測した四隅に戻す、保存。
 """
 
 from __future__ import annotations
@@ -20,10 +22,12 @@ from pathlib import Path
 from typing import Callable
 
 import cv2
+import numpy as np
 from PyQt6.QtCore import QTimer
 from PyQt6.QtWidgets import QInputDialog, QMessageBox
 
 from obs_autocrop.app import markers as amk
+from obs_autocrop.app import corners as acorners
 from obs_autocrop.app.corners import current_quad
 from obs_autocrop.app.apply import Applier, ApplyResult
 from obs_autocrop.app.errors import Cancelled, ConsistencyError, exit_code
@@ -100,6 +104,25 @@ class Controller:
         self._settle_timer.setInterval(ADJUST_SETTLE_MS)
         self._settle_timer.timeout.connect(self._finish_adjust)
         win.cropEdited.connect(self.on_crop_edited)
+        # 台形補正の手動調整（3-7）
+        self.editing_rec: MeasurementRecord | None = None   # 四隅を動かした計測結果（保存するまで）
+        self.corners_dirty = False
+        self._corner_recs: dict[Path, MeasurementRecord | None] = {}   # 取り消しの一覧 → その直前の editing_rec
+        self._pending_quad: list | None = None
+        self._quad_inflight = False
+        self._corner_open = False
+        self._corner_push = False
+        self._corner_transition = False
+        self._quad_timer = QTimer()
+        self._quad_timer.setSingleShot(True)
+        self._quad_timer.setInterval(CROP_DEBOUNCE_MS)
+        self._quad_timer.timeout.connect(self._flush_quad)
+        self._corner_settle = QTimer()
+        self._corner_settle.setSingleShot(True)
+        self._corner_settle.setInterval(ADJUST_SETTLE_MS)
+        self._corner_settle.timeout.connect(self._finish_corners)
+        win.cornersEdited.connect(self.on_corners_edited)
+        win.cornerEditToggled.connect(self.on_corner_toggle)
         self.policy = dialogs.ConfirmPolicy()
         self.ui = GuiInteraction(win, self.policy)
         self.ui.logged.connect(win.log)
@@ -122,8 +145,16 @@ class Controller:
     # ------------------------------------------------------------ 状態
 
     def set_state(self, state: State) -> None:
+        if self.state == State.EDITING_CORNERS and state not in (State.EDITING_CORNERS, State.WORKING):
+            self._end_corner_editing()
         self.state = state
         self.win.set_state(state, perspective=self.perspective, has_measurement=self.record is not None)
+        box = self.win.corner_box
+        want = state == State.EDITING_CORNERS or (state == State.WORKING and box.isChecked())
+        if box.isChecked() != want:
+            box.blockSignals(True)
+            box.setChecked(want)
+            box.blockSignals(False)
         self.update_steps()
 
     def update_steps(self) -> None:
@@ -421,6 +452,8 @@ class Controller:
             "scene_write": self.scene_write,
             "crop_reset": self.crop_reset,
             "crop_save": self.crop_save,
+            "corner_reset": self.corner_reset,
+            "corner_save": lambda: self.corner_save(),
             "open_state_dir": lambda: QMessageBox.information(
                 self.win, "状態ファイルの場所",
                 f"{self.store.root}\n（最新の計測結果、履歴、スナップショット、画像、ログ）"),
@@ -428,7 +461,7 @@ class Controller:
         }
         fn = handlers.get(name)
         if fn is None:
-            self.win.log(f"「{name}」は段階 3-7 以降で組み込みます", "warn")
+            self.win.log(f"未対応の操作です: {name}", "warn")
             return
         fn()
 
@@ -656,7 +689,7 @@ class Controller:
             crop=render.rect(rec.crop_for(mode)), anchor=self.anchor, anchors=dict(ANCHOR_LABELS),
             filter_action=filter_action, studio=bool(st and st.studio_mode),
             output_active=bool(st and (st.recording or st.streaming)), layout=self.cfg.layout.enabled,
-            unsaved_adjust=self.crop_dirty)
+            unsaved_adjust=self.crop_dirty or self.corners_dirty)
 
     def apply(self) -> None:
         rec, mode = self.record, self.cfg.mode
@@ -718,6 +751,7 @@ class Controller:
         def done(res: ApplyResult):
             self.applied = True
             self.crop_dirty = False
+            self.corners_dirty, self.editing_rec = False, None
             self.verdict = ""
             self.win.set_verdict("")
             for line in render.apply_result(res).splitlines():
@@ -731,7 +765,7 @@ class Controller:
         self.obs_task(fn, done, "適用しています…")
 
     def verify(self) -> None:
-        rec, mode = self.record, self.cfg.mode
+        rec, mode = self.working_record, self.cfg.mode
         if rec is None:
             self.win.log("計測結果がありません", "warn")
             return
@@ -773,7 +807,8 @@ class Controller:
     # ------------------------------------------------------------ 取り消し（元に戻す）
 
     KIND_LABELS = {"apply": "適用", "layout": "配置", "filter": "射影補正のフィルタ", "restore": "一覧からの復元",
-                   "adjust": "映す範囲の微調整"}
+                   "adjust": "映す範囲の微調整",
+                   "corners": "台形補正の手動調整"}
 
     def undo(self) -> None:
         """直前の操作を取り消す（押すたびに 1 つ前へ）。"""
@@ -798,6 +833,10 @@ class Controller:
             self.applied = any(k == "apply" for k, _ in self.undo_stack)
             self.adjusted = any(k == "adjust" for k, _ in self.undo_stack)
             self.crop_dirty = self.crop_dirty and self.adjusted
+            if kind == "corners":                         # 四隅も、その操作の前の計測結果に戻す
+                self.editing_rec = self._corner_recs.pop(path, None)
+                self.corners_dirty = not self._same_correction(self.editing_rec, self.record)
+                self._show_corners()
             self.verdict = ""
             self.win.set_verdict("")
             self.win.log(f"取り消しました（{label}）: " + "、".join(items), "ok")
@@ -823,7 +862,10 @@ class Controller:
 
         def done(items):
             self.undo_stack.clear()
-            self.changed = self.applied = self.adjusted = self.crop_dirty = False
+            self.changed = self.applied = self.adjusted = self.crop_dirty = self.corners_dirty = False
+            self.editing_rec = None
+            self._corner_recs.clear()
+            self._show_corners()
             self.verdict = ""
             self.win.set_verdict("")
             self.win.log("開始時の状態に戻しました: " + "、".join(items), "ok")
@@ -971,6 +1013,12 @@ class Controller:
             self._flush_crop()
         self._adjust_open = False
         self._adjust_transition = False
+        self._quad_timer.stop()
+        self._corner_settle.stop()
+        if self._pending_quad is not None and not self._quad_inflight:
+            self._flush_quad()
+        self._corner_open = False
+        self._corner_transition = False
 
     def measured_crop(self) -> CropRect | None:
         rec = self.record
@@ -1015,6 +1063,216 @@ class Controller:
             self.set_state(back)
 
         back = self.state
+        self.run(fn, done=done, back=back, message="保存しています…")
+
+    # ------------------------------------------------------------ 台形補正の手動調整（3-7）
+
+    @property
+    def working_record(self) -> MeasurementRecord | None:
+        """確認（verify）に使う計測結果: 四隅を動かして保存していなければ、動かした結果（決定 2）。"""
+        return self.editing_rec if (self.corners_dirty and self.editing_rec is not None) else self.record
+
+    def _show_corners(self) -> None:
+        rec = self.working_record
+        if rec is None or not rec.perspective:
+            return
+        ed, r = self.win.corner_editor, rec.perspective_rect
+        ed.set_corners(current_quad(rec))
+        ed.rect_r = ((r.x, r.y), (r.x + r.w, r.y + r.h))
+        ed.update()
+
+    def on_corner_toggle(self, on: bool) -> None:
+        if on:
+            self.start_corner_editing()
+        elif self.state == State.EDITING_CORNERS:
+            self.stop_corner_editing()
+
+    def _uncheck_corner_box(self, checked: bool = False) -> None:
+        box = self.win.corner_box
+        box.blockSignals(True)
+        box.setChecked(checked)
+        box.blockSignals(False)
+
+    def start_corner_editing(self) -> None:
+        rec = self.working_record
+        reason = ("OBS に接続してから行います" if self.state != State.CONNECTED else
+                  "計測結果に台形補正の結果がありません" if rec is None or not rec.perspective else
+                  "計測時の画像がありません（計測し直すと使えます）" if not rec.images.get("frame")
+                  or self.win.corner_editor.image is None else "")
+        if reason:
+            self.win.log(f"台形補正の手動調整: {reason}", "warn")
+            self._uncheck_corner_box()
+            return
+        self._close_adjust()
+        if self.crop_dirty:
+            self.win.log("映す範囲の微調整（保存していない）は、四隅を動かすと R を計算し直すため置き換わります", "warn")
+        self.editing_rec = rec
+        self._show_corners()
+        self.set_state(State.EDITING_CORNERS)
+        self.win.show_tab("corners")
+        self.win.corner_editor.setFocus()
+        self.win.log("台形補正の手動調整を始めました（黄色の四隅をドラッグ、または角を選んで矢印キー。Shift で 10px、"
+                     "Tab で次の角）。結果は「OBS 出力」で確認します")
+
+    def stop_corner_editing(self) -> None:
+        if self.corners_dirty:
+            answer = dialogs.ask_corner_leave(self.win)
+            if answer == "cancel":
+                self._uncheck_corner_box(True)
+                return
+            if answer == "save":
+                self.corner_save(then=lambda: self.set_state(State.CONNECTED))
+                return
+        self.set_state(State.CONNECTED)
+
+    def _end_corner_editing(self) -> None:
+        """手動調整の状態を抜けるとき（終える・OBS の終了など）。"""
+        self._close_adjust()
+        self.win.corner_editor.active = None
+        if self.corners_dirty:
+            self.win.log("台形補正の手動調整を終えました（四隅は保存していません。確認は動かした四隅で行います）", "warn")
+        else:
+            self.win.log("台形補正の手動調整を終えました")
+
+    def on_corners_edited(self, quad: list) -> None:
+        """四隅の変更（UI スレッド）。続けて変更している間は 1 つの取り消しにまとめる。"""
+        if self.session is None or self.state != State.EDITING_CORNERS:
+            return
+        if not self._corner_open:
+            self._corner_open = True
+            self._corner_push = True
+            self._corner_transition = self._transition_for("台形補正の手動調整")
+        self._pending_quad = [tuple(p) for p in quad]
+        self._corner_settle.stop()
+        self._quad_timer.start()
+
+    @staticmethod
+    def _same_correction(a: MeasurementRecord | None, b: MeasurementRecord | None) -> bool:
+        """台形補正（四隅・行列・R）が同じか。a が None なら「動かしていない」とみなす。"""
+        if a is None or a is b:
+            return True
+        if b is None or not a.perspective or not b.perspective:
+            return False
+        return (acorners.is_edited(a) == acorners.is_edited(b) and a.perspective_rect == b.perspective_rect
+                and np.allclose(a.perspective_matrix, b.perspective_matrix, atol=1e-12)
+                and np.allclose(current_quad(a), current_quad(b), atol=1e-9))
+
+    def _recompute(self, base: MeasurementRecord, quad) -> MeasurementRecord:
+        measured = acorners.measured_quad(base)
+        if max(abs(a - b) for p, q in zip(quad, measured) for a, b in zip(p, q)) < 1e-6:
+            return acorners.reset(base)        # 計測した四隅に戻した: 「手動調整なし」の結果にする
+        return acorners.recompute(base, quad, max_skew_warn_deg=self.cfg.perspective.max_skew_warn_deg)
+
+    def _flush_quad(self) -> None:
+        if self._quad_inflight or self._pending_quad is None or self.session is None or self.editing_rec is None:
+            return
+        quad, self._pending_quad = self._pending_quad, None
+        session, base, push = self.session, self.editing_rec, self._corner_push
+        anchor, layout = self.anchor, self.cfg.layout.enabled
+        before = self.editing_rec if self.corners_dirty else None
+
+        def fn():
+            new = self._recompute(base, quad)          # 計算できなければ OBS を変えずに例外
+            if push:
+                path = self._push(session, "corners")
+                self._corner_recs[path] = before
+                self._corner_push = False
+            session.set_perspective(new.perspective_matrix)
+            size = session.set_crop(new.perspective_rect)
+            if layout:
+                session.layout(anchor, transition=False)
+            return new, tuple(size)
+
+        def done(r):
+            self._quad_inflight = False
+            new, size = r
+            self.editing_rec = new
+            self.corners_dirty = not self._same_correction(new, self.record)
+            self.adjusted = True
+            rr = new.perspective_rect
+            self.win.corner_editor.rect_r = ((rr.x, rr.y), (rr.x + rr.w, rr.y + rr.h))
+            self.win.corner_editor.update()
+            self.win.set_crop(rr, new.frame_size)
+            if self.obs_status is not None:
+                self.obs_status.crop, self.obs_status.source_size, self.obs_status.crop_enabled = rr, size, True
+                self._update_obs_info()
+            self.update_steps()
+            if self._pending_quad is not None:
+                self._flush_quad()
+            else:
+                self._corner_settle.start()
+
+        def err(exc):
+            self._quad_inflight = False
+            if isinstance(exc, ValueError):           # PerspectiveError など: 四隅の形が不正。OBS は変えていない
+                self.win.log(f"この四隅では補正できません: {exc}", "warn")
+                if self._pending_quad is not None:
+                    self._flush_quad()
+                return
+            self._pending_quad = None
+            self._close_adjust()
+            self.show_error(exc)
+
+        self._quad_inflight = True
+        self.runner.submit(fn, done, err)
+
+    def _finish_corners(self) -> None:
+        if self._quad_inflight or self._pending_quad is not None:
+            self._corner_settle.start()
+            return
+        transition, self._corner_transition = self._corner_transition, False
+        self._corner_open = False
+        rec = self.editing_rec
+        if rec is not None and rec.perspective:
+            r = rec.perspective_rect
+            q = "  ".join(f"({x:.1f}, {y:.1f})" for x, y in current_quad(rec))
+            self.win.log(f"四隅: {q}  →  R x={r.x} y={r.y} w={r.w} h={r.h}（保存していません）")
+            for w in rec.perspective.get("warnings", []):
+                self.win.log(w, "warn")
+        if transition and self.session is not None:
+            session = self.session
+            self.runner.submit(lambda: session.ws.trigger_studio_transition(), None,
+                               lambda e: self.win.log(f"トランジションに失敗しました: {e}", "warn"))
+
+    def corner_reset(self) -> None:
+        """計測した四隅（マーカーの位置）に戻す。"""
+        rec = self.editing_rec or self.record
+        if rec is None or not rec.perspective or self.state != State.EDITING_CORNERS:
+            return
+        quad = acorners.measured_quad(rec)
+        self.win.corner_editor.set_corners(quad)
+        self.win.log("計測した四隅に戻します")
+        self.on_corners_edited(quad)
+
+    def corner_save(self, then: Callable | None = None) -> None:
+        """動かした四隅を計測結果として保存する（次の適用で使われる）。"""
+        rec = self.editing_rec
+        if rec is None or not self.corners_dirty:
+            self.win.log("保存する変更はありません")
+            if then:
+                then()
+            return
+        self._close_adjust()
+        store, back = self.store, self.state
+
+        def fn():
+            path = store.save_measurement(rec)
+            store.log({"cmd": "corners-save", "history": str(path), "edited": acorners.is_edited(rec),
+                       "rect": rec.perspective["rect"], "gui": True})
+            return store.load_measurement(path), path
+
+        def done(r):
+            self.record, path = r
+            self.editing_rec = self.record
+            self.corners_dirty = False
+            self.crop_dirty = False
+            self.show_record(self.record)
+            self._show_corners()
+            self.win.log(f"四隅を保存しました（次の適用で使われます。{path}）", "ok")
+            self.set_state(back)
+            if then:
+                then()
+
         self.run(fn, done=done, back=back, message="保存しています…")
 
     # ------------------------------------------------------------ 閉じる

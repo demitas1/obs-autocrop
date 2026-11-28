@@ -47,6 +47,8 @@ def asked(monkeypatch):
     monkeypatch.setattr(dialogs, "ask_transition", lambda parent, what: log["ask"].append("transition") or True)
     monkeypatch.setattr(dialogs, "ask_close", lambda parent: log["ask"].append("close") or log.get("close", "keep"))
     monkeypatch.setattr(dialogs, "inform", lambda parent, title, text: log["inform"].append(text))
+    monkeypatch.setattr(dialogs, "ask_corner_leave",
+                        lambda parent: log["ask"].append("corner_leave") or log.get("corner_leave", "keep"))
     monkeypatch.setattr(dialogs, "show_error",
                         lambda p, code, msg, hint="": log["error"].append((code, msg, hint)))
     log["inform"] = []
@@ -351,4 +353,110 @@ def test_crop_clamped_to_frame(qtbot, tmp_path, asked):
     qtbot.waitUntil(lambda: "clamped" in win.log_view.toPlainText(), timeout=5000)
     qtbot.waitUntil(lambda: not c.runner.busy, timeout=5000)
     assert win.crop().x + win.crop().w <= 1920
+    c.shutdown()
+
+
+# ---------------------------------------------------------------- 段階 3-7: 台形補正の手動調整
+
+def obs_matrix(obs):
+    import numpy as np
+    from obs_autocrop.vision.homography import MATRIX_KEYS
+    st = next(f for f in obs.filters if f["name"] == "Perspective")["settings"]
+    return np.array([st[k] for k in MATRIX_KEYS], float).reshape(3, 3)
+
+
+def editing(qtbot, tmp_path, obs):
+    win, c, plat = start(qtbot, tmp_path, obs)
+    c._settle_timer.setInterval(50)
+    c._corner_settle.setInterval(50)
+    connected(qtbot, c)
+    applied(qtbot, c)
+    win.corner_box.setChecked(True)
+    assert c.state == State.EDITING_CORNERS and win.tabs.currentIndex() == 3
+    return win, c, plat
+
+
+def moved(c, dx=6.0, dy=4.0):
+    from obs_autocrop.app.corners import current_quad
+    q = [list(p) for p in current_quad(c.record)]
+    q[1] = [q[1][0] + dx, q[1][1] + dy]                                       # 右上を動かす
+    return [tuple(p) for p in q]
+
+
+def test_corner_edit_sends_matrix_and_verifies_with_edited_corners(qtbot, tmp_path, asked):
+    import numpy as np
+    from obs_autocrop.app.corners import is_edited
+    obs = fake_obs()
+    win, c, plat = editing(qtbot, tmp_path, obs)
+    before = obs_matrix(obs).copy()
+    transitions = obs.transitions
+    c.on_corners_edited(moved(c, 3, 2))
+    c.on_corners_edited(moved(c, 6, 4))                                       # 続けた変更
+    qtbot.waitUntil(lambda: "（保存していません）" in win.log_view.toPlainText() and not c.runner.busy, timeout=5000)
+    rec = c.editing_rec
+    assert is_edited(rec) and c.corners_dirty and c.working_record is rec
+    assert np.allclose(obs_matrix(obs), np.array(rec.perspective_matrix), atol=1e-6)
+    assert not np.allclose(obs_matrix(obs), before)
+    r = rec.perspective_rect
+    assert obs.get_source_size(obs.source) == (r.w, r.h) and win.crop() == r
+    assert [k for k, _ in c.undo_stack] == ["apply", "corners"] and obs.transitions == transitions + 1
+    c.on_action("verify")                                                     # 動かした四隅で確認（決定 2）
+    qtbot.waitUntil(lambda: win.verdict_label.text() not in ("", "—"), timeout=10000)
+    assert c.verdict in ("OK", "OK_SCALED") and c.state == State.EDITING_CORNERS
+    assert "手動調整しています" in win.log_view.toPlainText()
+    c.shutdown()
+
+
+def test_corner_save_and_leave(qtbot, tmp_path, asked):
+    from obs_autocrop.app.corners import is_edited
+    obs = fake_obs()
+    win, c, plat = editing(qtbot, tmp_path, obs)
+    c.on_corners_edited(moved(c))
+    qtbot.waitUntil(lambda: c.corners_dirty and not c.runner.busy, timeout=5000)
+    asked["corner_leave"] = "cancel"
+    win.corner_box.setChecked(False)                                          # 保存していない → 確認 → 続ける
+    assert c.state == State.EDITING_CORNERS and win.corner_box.isChecked()
+    asked["corner_leave"] = "save"
+    win.corner_box.setChecked(False)                                          # 保存して終える
+    qtbot.waitUntil(lambda: c.state == State.CONNECTED and not c.corners_dirty, timeout=5000)
+    saved = c.store.load_measurement()
+    assert is_edited(saved) and saved == c.record and "+corners" in saved.label
+    assert not win.corner_box.isChecked()
+    c.shutdown()
+
+
+def test_corner_undo_and_reset(qtbot, tmp_path, asked):
+    import numpy as np
+    from obs_autocrop.app.corners import is_edited
+    obs = fake_obs()
+    win, c, plat = editing(qtbot, tmp_path, obs)
+    applied_matrix = obs_matrix(obs).copy()
+    c.on_corners_edited(moved(c))
+    qtbot.waitUntil(lambda: c.corners_dirty and not c.runner.busy and not c._corner_open, timeout=5000)
+    c.on_action("corner_reset")                                               # 計測した四隅に戻す（これも 1 つの操作）
+    qtbot.waitUntil(lambda: not c.corners_dirty and not c.runner.busy and not c._corner_open, timeout=5000)
+    assert not is_edited(c.editing_rec) and np.allclose(obs_matrix(obs), applied_matrix, atol=1e-9)
+    assert [k for k, _ in c.undo_stack] == ["apply", "corners", "corners"]
+    win.corner_box.setChecked(False)
+    assert c.state == State.CONNECTED
+    c.on_action("restore")                                                    # 「戻す」を取り消す → 動かした四隅
+    qtbot.waitUntil(lambda: len(c.undo_stack) == 2 and c.state == State.CONNECTED, timeout=5000)
+    assert c.corners_dirty and is_edited(c.editing_rec)
+    c.on_action("restore")                                                    # 手動調整を取り消す → 適用直後
+    qtbot.waitUntil(lambda: len(c.undo_stack) == 1 and c.state == State.CONNECTED, timeout=5000)
+    assert not c.corners_dirty and c.working_record is c.record
+    assert np.allclose(obs_matrix(obs), applied_matrix, atol=1e-9)
+    c.shutdown()
+
+
+def test_invalid_corners_do_not_touch_obs(qtbot, tmp_path, asked):
+    import numpy as np
+    obs = fake_obs()
+    win, c, plat = editing(qtbot, tmp_path, obs)
+    m = obs_matrix(obs).copy()
+    q = moved(c, 0, 0)
+    q[0], q[2] = q[2], q[0]                                                   # 凸でない四角形
+    c.on_corners_edited(q)
+    qtbot.waitUntil(lambda: "この四隅では補正できません" in win.log_view.toPlainText(), timeout=5000)
+    assert np.allclose(obs_matrix(obs), m) and [k for k, _ in c.undo_stack] == ["apply"] and not c.corners_dirty
     c.shutdown()

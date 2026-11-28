@@ -259,6 +259,15 @@ class MainWindow(QMainWindow):
         self.corner_box.toggled.connect(self.cornerEditToggled.emit)
         v.addWidget(self.corner_box)
         self.buttons["corner_edit"] = self.corner_box
+        row = QHBoxLayout()
+        for name, text, tip in (("corner_reset", "計測した四隅に戻す", "手動調整をやめて、マーカーの位置（計測した四隅）に戻す"),
+                                ("corner_save", "四隅を保存", "手動調整した四隅を計測結果として保存する（次の適用で使われる）")):
+            b = QPushButton(text)
+            b.setToolTip(tip)
+            b.clicked.connect(lambda _=False, n=name: self.actionTriggered.emit(n))
+            row.addWidget(b)
+            self.buttons[name] = b
+        v.addLayout(row)
         lay.addWidget(g)
 
         g = QGroupBox("確認の結果")

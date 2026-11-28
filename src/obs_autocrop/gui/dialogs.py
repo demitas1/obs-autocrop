@@ -213,8 +213,8 @@ class ApplyDialog(QDialog):
         lay.addLayout(form)
         notes = []
         if info.unsaved_adjust:
-            notes.append("映す範囲の微調整を保存していません。適用すると計測結果の値（上のクロップ）に置き換わります"
-                         "（残すには先に「保存」）。")
+            notes.append("映す範囲の微調整または四隅の手動調整を保存していません。適用すると計測結果の値（上のクロップ）"
+                         "に置き換わります（残すには先に保存）。")
         if info.filter_action == "install":
             notes.append("射影補正のフィルタがないため、カメラのソースの先頭に追加します（シーンコレクションが変わります）。")
         elif info.filter_action == "reinstall":
@@ -287,3 +287,19 @@ def ask_close(parent) -> str:
 
 def inform(parent, title: str, text: str) -> None:
     QMessageBox.information(parent, title, text)
+
+
+def ask_corner_leave(parent) -> str:
+    """台形補正の手動調整を、保存せずに終えようとしたとき。"save" | "keep"（保存せずに終える）| "cancel"（続ける）。"""
+    box = QMessageBox(parent)
+    box.setIcon(QMessageBox.Icon.Question)
+    box.setWindowTitle("台形補正の手動調整")
+    box.setText("動かした四隅を保存していません。")
+    box.setInformativeText("保存すると次の適用で使われます。保存しない場合も OBS はこのままです"
+                           "（確認（verify）は動かした四隅で行います。適用すると保存した計測結果に戻ります）。")
+    save = box.addButton("保存して終える", QMessageBox.ButtonRole.AcceptRole)
+    keep = box.addButton("保存せずに終える", QMessageBox.ButtonRole.DestructiveRole)
+    cont = box.addButton("続ける", QMessageBox.ButtonRole.RejectRole)
+    box.setDefaultButton(cont)
+    box.exec()
+    return {id(save): "save", id(keep): "keep"}.get(id(box.clickedButton()), "cancel")

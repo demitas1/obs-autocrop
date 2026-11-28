@@ -28,7 +28,8 @@ LABELS = {
 
 # 操作（ボタン・メニュー）の名前
 ACTIONS = ("preview", "measure", "launch_obs", "apply", "verify", "layout", "restore",
-           "crop", "crop_reset", "crop_save", "corner_edit", "markers", "scene_write", "perspective_filter")
+           "crop", "crop_reset", "crop_save", "corner_edit", "corner_reset", "corner_save", "markers", "scene_write",
+           "perspective_filter")
 
 _TABLE: dict[State, set[str]] = {
     State.IDLE: {"preview", "measure", "launch_obs", "markers", "scene_write"},
@@ -38,7 +39,7 @@ _TABLE: dict[State, set[str]] = {
     State.LAUNCHING: set(),
     State.CONNECTED: {"apply", "verify", "layout", "restore", "crop", "crop_reset", "crop_save", "corner_edit",
                       "markers", "perspective_filter"},
-    State.EDITING_CORNERS: {"verify", "layout", "crop_save", "corner_edit"},
+    State.EDITING_CORNERS: {"verify", "layout", "corner_edit", "corner_reset", "corner_save"},
     State.WORKING: set(),
     State.ERROR: {"markers"},
 }
@@ -48,9 +49,10 @@ def enabled_actions(state: State, *, perspective: bool, has_measurement: bool) -
     """状態で押せる操作。台形補正でなければ四隅の編集とフィルタの管理は押せない。計測結果がなければ適用・保存などは押せない。"""
     acts = set(_TABLE[state])
     if not perspective:
-        acts -= {"corner_edit", "perspective_filter"}
+        acts -= {"corner_edit", "corner_reset", "corner_save", "perspective_filter"}
     if not has_measurement:
-        acts -= {"apply", "verify", "crop_reset", "crop_save", "corner_edit", "scene_write"}
+        acts -= {"apply", "verify", "crop_reset", "crop_save", "corner_edit", "corner_reset", "corner_save",
+                 "scene_write"}
     return acts
 
 

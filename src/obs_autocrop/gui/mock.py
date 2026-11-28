@@ -284,6 +284,9 @@ class MockController:
             w.set_crop(self.data.rect if self.perspective else self.data.bbox)
             w.log("計測値に戻しました")
             self._show_obs()
+        elif name in ("corner_reset", "corner_save"):
+            w.log({"corner_reset": "計測した四隅に戻しました（モック）",
+                   "corner_save": "四隅を保存しました（モック）"}[name], "ok")
         elif name == "crop_save":
             w.log(f"保存しました（モック）: {w.crop()}（次の適用で使われます）", "ok")
         elif name == "markers":
