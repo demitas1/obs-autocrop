@@ -483,7 +483,7 @@ class Controller:
             "open_state_dir": lambda: QMessageBox.information(
                 self.win, "状態ファイルの場所",
                 f"{self.store.root}\n（最新の計測結果、履歴、スナップショット、画像、ログ）"),
-            "help": lambda: QMessageBox.information(self.win, "使い方", "docs/manual-test.md を参照してください。"),
+            "help": lambda: QMessageBox.information(self.win, "使い方", "docs/manual-test-gui.md（GUI の手順）を参照してください。"),
         }
         fn = handlers.get(name)
         if fn is None:

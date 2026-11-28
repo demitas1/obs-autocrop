@@ -90,7 +90,7 @@ class MainWindow(QMainWindow):
         self._menu_action(pf, "perspective_remove", "削除")
         self.perspective_menu = pf
         h = m.addMenu("ヘルプ(&H)")
-        self._menu_action(h, "help", "使い方（docs/manual-test.md）")
+        self._menu_action(h, "help", "使い方（docs/manual-test-gui.md）")
 
     def _menu_action(self, menu: QMenu, name: str, text: str) -> QAction:
         act = menu.addAction(text)

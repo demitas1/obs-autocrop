@@ -1,6 +1,6 @@
 # CLAUDE.md
 
-設計方針・仕様の正は [PLAN.md](PLAN.md)。作業前に必ず 0章（実装方針）と 13章（実験結果記録）を確認する。Phase 2 の構成（モジュール・クラス、統合フロー、判定）は [docs/DESIGN_phase2.md](docs/DESIGN_phase2.md)、Phase 3（GUI）の計画は [docs/DESIGN_phase3.md](docs/DESIGN_phase3.md)。
+設計方針・仕様の正は [PLAN.md](PLAN.md)。作業前に必ず 0章（実装方針）と 13章（実験結果記録）を確認する。Phase 2 の構成（モジュール・クラス、統合フロー、判定）は [docs/DESIGN_phase2.md](docs/DESIGN_phase2.md)、Phase 3（GUI）の設計は [docs/DESIGN_phase3.md](docs/DESIGN_phase3.md)。
 
 ## 進め方
 - Phase 1 の実験は E0 → E3 → E2 → E1 → E4 → P0 → P2 → P1 → P3 の順。進捗は PLAN.md 13章を参照（すべて完了。Phase 1 完了。PLAN.md 12章・15章）。
@@ -34,7 +34,7 @@
 .venv/bin/obs-autocrop apply|verify [--mode bbox|perspective]|layout [--anchor A]|perspective status|install|reinstall|on|off|remove|restore [FILE|--list]   # OBS 起動中。変更系は確認あり（--yes で省略）
 .venv/bin/obs-autocrop run [--no-launch] [--write] [--no-verify] [--no-layout] [--no-adjust] [--transition|--no-transition]   # 統合フロー（OBS 終了中から。既定では OBS を起動し、最後に微調整モード）
 .venv/bin/obs-autocrop adjust   # 微調整モード（x+2 / w-10 / set X Y W H / reset / save / q）
-.venv/bin/obs-autocrop gui [--mock]   # GUI（Phase 3。3-7 時点ですべての操作を実装）。--mock は画面モック（OBS・カメラに触れない）
+.venv/bin/obs-autocrop gui [--mock]   # GUI（Phase 3、docs/manual-test-gui.md）。--mock は画面モック（OBS・カメラに触れない）
 .venv/bin/python experiments/e0_inspect.py   # 実環境の検査（読み取り専用）
 .venv/bin/python experiments/e1_websocket.py status|probe --yes|live --yes   # websocket（probe/live は OBS を一時変更）
 .venv/bin/python experiments/e2_scene_file.py inspect|set-device --mode M [--write]|restore BACKUP [--write]|verify   # シーンファイル
@@ -51,10 +51,10 @@ python3 tools/rtmp_sink.py analyze FILE              # 映像ファイルのタ�
 .venv/bin/python tools/fix_scale_ref.py [--write]    # キャンバス変更後の scale_ref 修正（OBS 終了中）
 ```
 実験の出力は `experiments/out/`（git 管理外）。
-使い方・手動テストの手順は `docs/manual-test.md`（CLI）。Phase 1 の実験スクリプト版は `docs/manual-test-phase1.md`。
+使い方・手動テストの手順は `docs/manual-test.md`（CLI）と `docs/manual-test-gui.md`（GUI）。Phase 1 の実験スクリプト版は `docs/manual-test-phase1.md`。
 
 ## 現状のメモ（2026-11-28）
-- Phase 1（E0〜E4、射影補正の基礎技術確認 P0〜P3）完了。**Phase 2（CLI `obs-autocrop` と統合フロー、段階 2-1〜2-6）完了（2026-11-23）**。作業ブランチ `work/phase2` は main にマージ済み。Phase 3（PyQt6 の GUI）は計画済み（docs/DESIGN_phase3.md、2026-11-28）。作業ブランチ `work/phase3`、段階 3-1（画面モック `obs-autocrop gui --mock`、デザインレビュー済み）完了。3-2（`app/corners.py`、フレーム画像の保存、verify の期待値、`gui` の起動。読み取りのみ）完了。3-3（`Controller` の状態遷移、`TaskWorker`、`GuiInteraction`、OBS の見張りと自動接続）完了。3-4（カメラのライブプレビュー → 計測 → 計測結果の表示、マーカーの生成）完了。3-5（OBS の起動・接続、適用・確認・配置・元に戻す、フィルタの管理、シーンファイルの書き込み、OBS の出力のプレビュー）完了。3-5b（操作の流れの見直し: 取り消し・閉じるときの確認・適用のダイアログ・段階の表示。docs/UI_FLOW_phase3.md）完了。3-6（映す範囲の微調整: スピンボックス → OBS、計測値に戻す、保存）完了。3-7（台形補正の手動調整: 四隅のドラッグ → 行列と R を OBS へ、保存、編集後の verify）完了。次は 3-8（手動テスト手順の GUI 版、README・PLAN.md、main へのマージ）。操作の流れと「途中でやめる」を検討中（docs/UI_FLOW_phase3.md）。リポジトリは GitHub（`origin` = `demitas1/obs-autocrop`、公開）にもある。
+- Phase 1（E0〜E4、射影補正の基礎技術確認 P0〜P3）完了。Phase 2（CLI `obs-autocrop` と統合フロー、段階 2-1〜2-6）完了（2026-11-23）。**Phase 3（PyQt6 の GUI `obs-autocrop gui`、段階 3-1〜3-8）完了（2026-11-28）**: 設計 docs/DESIGN_phase3.md、操作の流れの決定 docs/UI_FLOW_phase3.md、使い方 docs/manual-test-gui.md。作業ブランチ `work/phase3` は main にマージ。リポジトリは GitHub（`origin` = `demitas1/obs-autocrop`、公開）にもある。
 - obs-shaderfilter 2.6.1 を `~/.config/obs-studio/plugins/` に導入済み。カメラのソースのフィルタは `[0] Perspective`（`shader_filter`、v1）→ `[1] Crop/Pad` → `[2] Color Correction`（彩度 −0.34）。
 - シーン `Scene` の構成（2026-11-16 ユーザー変更）: 下から `Image: bg: test 1`（背景画像、2 倍、(0,0)）、`Video Capture Device (V4L2)`（配置は下記）。以前のテスト用の `Image` ソースは削除済み（`p0_shaderfilter.py` は `--source` 必須に変更）。
 - OBS は台形補正を適用した状態（2026-11-23、`obs-autocrop run`）: Perspective に行列が有効、Crop/Pad は R（x=753 y=64 w=2142 h=1529）、配置は top-center（(407,0)-(3432,2160)）。状態ファイルは `~/.local/state/obs-autocrop/`（`obs-autocrop restore --list` でスナップショット一覧）。

@@ -524,7 +524,7 @@ by_id   = "usb-046d_C922_Pro_Stream_Webcam_ABCD1234-video-index0"   # 優先度 
 
 ## 10. Phase 3: PyQt6 GUI
 
-> **Phase 3 の計画（画面、状態遷移、構成、スレッド、テスト、段階）は [docs/DESIGN_phase3.md](docs/DESIGN_phase3.md) を正とする（2026-11-28）。** 以下は当初案。
+> **Phase 3 は完了（2026-11-28）。画面、状態遷移、構成、スレッド、テスト、段階は [docs/DESIGN_phase3.md](docs/DESIGN_phase3.md)、操作の流れと「途中でやめる」の決定は [docs/UI_FLOW_phase3.md](docs/UI_FLOW_phase3.md) を正とする。** 使い方は [docs/manual-test-gui.md](docs/manual-test-gui.md)。以下は当初案。
 
 **2026-11-28 決定（Phase 3）**
 
@@ -742,6 +742,9 @@ Idle → Measuring → Measured → Launching → Connected ⇄ Adjusting
 | 2026-11-15 | 15章 | 射影補正の拡張（`docs/PLAN_perspective.md`）を取り込む前の確認: obs-shaderfilter は未導入（`/usr/lib/x86_64-linux-gnu/obs-plugins/` に該当なし、`~/.config/obs-studio/plugins/` もない）。E4 の計測ではマーカーの写る大きさが 225〜236px と約 5% 違い、カメラは正対からわずかに傾いている | 15章を追加 |
 | 2026-11-08 | 14章 | シーンアイテムの自動配置: 2310×1649 のクロップに `top-left` で適用。縦がいっぱい（拡大率 2160/1649）で表示範囲 (0, 0)–(3025, 2160)。初回は位置 3025.83 を指定したが OBS が 3026 に丸めて保存し、左端が 0.17px ずれた → 表示サイズを整数に切り捨てる方式に変更。Studio モードではプレビューにのみ反映され、ユーザーのトランジションでプログラムにも同じ配置で反映された。ユーザーの目視で確認 | 14章を実装済みに更新 |
 | 2026-11-08 | E1/E2 | OBS 起動直後: ログ上はプロセス起動から websocket サーバー起動まで約 0.8 秒、シーン読み込み完了まで約 1.0 秒、接続・応答まで約 1.2 秒、ソースサイズ取得はその 0.7 秒後（計約 1.9 秒）。シーン読み込み前の接続では `GetVersion` が 207（NotReady）で失敗した → `wait_ready` で 207 を再試行するよう修正。**E1 の残りを完了** | 6.2 に追記 |
+| 2026-11-28 | Phase 3 | 段階 3-1〜3-7: PyQt6 の GUI（`obs-autocrop gui`）。画面のモックでデザインレビュー（縦横比の固定、文言「映す範囲を微調整」「台形補正の手動調整」、タブ名「台形補正」）→ コントローラと作業スレッド → カメラのライブプレビューと計測 → OBS の起動・適用・確認・配置・元に戻す・出力のプレビュー → 操作の流れの見直し（3-5b: 作業の開始時のスナップショットと取り消し、閉じるときの確認、適用の質問を 1 つのダイアログに、Studio モードでは常にトランジション、失敗したら自動で戻す、段階の表示）→ 映す範囲の微調整 → 四隅のドラッグ編集。各段階を実機で確認 | 10章、docs/DESIGN_phase3.md、docs/UI_FLOW_phase3.md |
+| 2026-11-28 | Phase 3 | 実機: カメラは逆さに設置しており、OBS ではシーンアイテムの負のスケール（scaleX・scaleY とも −1.35、180°）で戻している。ソースのスクリーンショット（`GetSourceScreenshot`）とカメラの生のフレームは逆さのまま → GUI のプレビューはシーンアイテムの反転（起動中は websocket、終了中はシーンファイル）に合わせて表示だけ反転する。座標はカメラの向きのまま | docs/DESIGN_phase3.md 3章 |
+| 2026-11-28 | Phase 3 | 段階 3-8: 手動テスト手順の GUI 版（`docs/manual-test-gui.md`）、README・本書の更新。**Phase 3（段階 3-1〜3-8）を完了**。テスト 286 件 | 10章のステータス |
 
 ---
 
@@ -756,7 +759,7 @@ Idle → Measuring → Measured → Launching → Connected ⇄ Adjusting
 ## 15. 拡張: 射影補正（台形補正）
 
 > 詳細は [docs/PLAN_perspective.md](docs/PLAN_perspective.md)（以下「拡張企画」）。本章は本体の計画との関係、取り込み時の調整、未決定事項をまとめる。
-> **ステータス: 基礎技術確認（P0〜P3）完了（2026-11-15）。** CLI・統合フローへの組み込みは Phase 2、四隅の手動微調整は Phase 3 で行う。
+> **ステータス: 基礎技術確認（P0〜P3）完了（2026-11-15）。** CLI・統合フローへの組み込みは Phase 2（完了 2026-11-23）、四隅の手動微調整は Phase 3（GUI、完了 2026-11-28）で行った。
 
 ### 15.1 概要
 - カメラを正対させられない固定設置でも、台形歪み（と面内の回転）を補正した映像を OBS 内で得る。
@@ -803,6 +806,7 @@ obs-autocrop/
 ├── src/obs_autocrop/
 │   ├── config.py
 │   ├── app/              {settings, store, session, measure, apply, verify, adjust, run, interaction, errors}.py   # Phase 2（docs/DESIGN_phase2.md）
+│   │                     {corners, live, markers}.py   # Phase 3 で追加（四隅の編集の計算、カメラのライブプレビュー、マーカーの生成。Qt なし）
 │   ├── cli/              {main, commands, console, render}.py   # Phase 2
 │   ├── models.py         # CameraIdentity, CameraSourceConfig, CropRect など（OS 非依存）
 │   ├── obsctl/           {scene_file.py, ws_client.py, device_id.py, layout.py, launcher.py, shader_filter.py}   # OS 非依存（shader_filter.py は 15章）
@@ -812,13 +816,13 @@ obs-autocrop/
 │   │   ├── mock.py       # テスト用
 │   │   └── linux/        {camera.py, controls.py, formats.py, capture.py, obs_paths.py, obs_process.py, v4l2_source.py}
 │   ├── vision/           {markers.py, capture.py, detect.py, homography.py}   # OS 非依存（homography.py は 15章）
-│   └── gui/      {app.py, main_window.py, workers.py}   # Phase 3
+│   └── gui/              {app, main_window, controller, state, preview, dialogs, workers, interaction, mock}.py   # Phase 3（docs/DESIGN_phase3.md）
 ├── experiments/  {e0_inspect.py, e1_websocket.py, e2_scene_file.py, e3_devices.py, e4_aruco.py, e5_layout.py}
 ├── tools/        # 単独で使える検証・保守用ツール
 │   ├── rtmp_sink.py      # ローカル RTMP 受信と映像ファイルの欠落検査（標準ライブラリ + ffmpeg、E1）
 │   └── fix_scale_ref.py  # キャンバス変更後のシーンアイテムの scale_ref 修正（E2）
-├── shaders/      {perspective.shader}   # 射影補正（15章、未着手）
-├── docs/         {manual-test.md, PLAN_perspective.md, install-shaderfilter.md, DESIGN_phase2.md, DESIGN_phase3.md}   # 手動テスト手順、射影補正の拡張企画、obs-shaderfilter の導入手順
+├── shaders/      {perspective.shader}   # 射影補正（15章）
+├── docs/         {manual-test.md, manual-test-gui.md, manual-test-phase1.md, PLAN_perspective.md, install-shaderfilter.md, DESIGN_phase2.md, DESIGN_phase3.md, UI_FLOW_phase3.md}   # 手動テスト手順（CLI・GUI）、射影補正の拡張企画、obs-shaderfilter の導入手順、設計
 ├── tests/        {fixtures/, test_*.py}
 ├── backups/      # .gitignore に追加
 └── logs/         # .gitignore に追加

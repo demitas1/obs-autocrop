@@ -308,7 +308,7 @@ class MockController:
             QMessageBox.information(w, "状態ファイルの場所", "~/.local/state/obs-autocrop/\n"
                                     "（計測結果、履歴、スナップショット、画像、ログ）")
         elif name == "help":
-            QMessageBox.information(w, "使い方", "docs/manual-test.md を参照してください（モック）。")
+            QMessageBox.information(w, "使い方", "docs/manual-test-gui.md（GUI の手順）を参照してください（モック）。")
 
     def _measured(self) -> None:
         self.has_measurement = True
