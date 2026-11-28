@@ -124,6 +124,9 @@ class Measurer:
         stamp = dt.datetime.now().strftime("%Y%m%d-%H%M%S")
         img_dir = self.store.root / "images"
         img_dir.mkdir(parents=True, exist_ok=True)
+        raw = img_dir / f"{stamp}-frame.jpg"        # 生のフレーム（GUI の台形補正の手動調整の背景）
+        cv2.imwrite(str(raw), frame, [cv2.IMWRITE_JPEG_QUALITY, 95])
+        images["frame"] = str(raw)
         ov = img_dir / f"{stamp}-measure.jpg"
         cv2.imwrite(str(ov), vdet.draw_overlay(frame, dets[-1], m), [cv2.IMWRITE_JPEG_QUALITY, 90])
         images["overlay"] = str(ov)
@@ -153,7 +156,7 @@ class Measurer:
             markers={k: md[k] for k in ("ids", "positions", "corners", "corner_std", "frames_valid", "frames_total")},
             bbox=m.crop, perspective=persp, prediction=pred,
             warnings=warnings + self._bbox_warnings(m.warnings, persp is not None)
-            + (list(persp["warnings"]) if persp else []), label=label)
+            + (list(persp["warnings"]) if persp else []), label=label, images=dict(images))
         path = self.store.save_measurement(rec)
         rec = self.store.load_measurement(path)   # 保存した形（JSON）にそろえる（タプル → リストなど）
         self.store.log({"cmd": "measure", "label": label, "history": str(path), "bbox": vars(m.crop),

@@ -56,6 +56,7 @@ class MeasurementRecord:
     warnings: list[str] = field(default_factory=list)
     label: str = ""
     schema: int = SCHEMA
+    images: dict = field(default_factory=dict)   # 画像のパス（frame: 計測時の生のフレーム、overlay、rectified_sim）
 
     @property
     def frame_size(self) -> tuple[int, int]:
@@ -114,7 +115,7 @@ class MeasurementRecord:
         try:
             return cls(d["timestamp"], d["camera"], d["format"], d["markers"], _rect(d["bbox"]),
                        d.get("perspective"), d.get("prediction"), list(d.get("warnings", [])),
-                       d.get("label", ""), schema)
+                       d.get("label", ""), schema, dict(d.get("images") or {}))
         except (KeyError, TypeError) as e:
             raise StoreError(f"計測結果の形式が正しくありません: {e}") from e
 

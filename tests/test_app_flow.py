@@ -77,7 +77,10 @@ def test_measure_saves_bbox_and_perspective(env):
     assert r.perspective["aspect"] == pytest.approx(340 / 600, rel=0.005)     # markers で推定
     assert r.bbox.w > 1000 and res.repeatability["within_1px"]
     assert store.load_measurement() == r
-    assert set(res.images) == {"overlay", "rectified_sim"}
+    assert set(res.images) == {"frame", "overlay", "rectified_sim"}
+    assert r.images == res.images and Path(r.images["frame"]).exists()       # 計測結果からも参照できる
+    import cv2
+    assert cv2.imread(r.images["frame"]).shape == FRAME.shape                  # 生のフレーム（重ね書きなし）
 
 
 def test_measure_refuses_when_obs_running(env):

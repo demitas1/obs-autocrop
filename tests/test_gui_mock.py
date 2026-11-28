@@ -160,3 +160,38 @@ def test_mock_flow(win, qtbot, tmp_path, monkeypatch):
     assert c.state == State.EDITING_CORNERS
     win.corner_box.setChecked(False)
     assert c.state == State.CONNECTED
+
+
+# ---------------------------------------------------------------- 段階 3-2: 本物の設定での起動（読み取りのみ）
+
+def test_gui_real_start_shows_last_measurement(qtbot, tmp_path):
+    from fakes import fake_platform, synthetic_frame as synth, write_config
+    from obs_autocrop.app.interaction import AutoInteraction
+    from obs_autocrop.app.measure import Measurer
+    from obs_autocrop.app.settings import AppConfig
+    from obs_autocrop.app.store import StateStore
+    from obs_autocrop.gui.app import main as gui_main
+
+    cfgp = write_config(tmp_path)
+    plat = fake_platform(tmp_path, frame=synth())
+    rec = Measurer(AppConfig.load(cfgp), plat, StateStore(tmp_path / "state"), AutoInteraction()).measure().record
+    win = gui_main(config_path=cfgp, platform=plat, state_dir=tmp_path / "state", run=False)
+    qtbot.addWidget(win)
+    c = win._controller
+    assert c.record == rec and c.state == State.IDLE
+    assert win.crop() == rec.perspective_rect                         # 台形補正（config）なので R
+    assert win.measured_view.image is not None and win.corner_editor.image is not None
+    assert len(win.corner_editor.corners) == 4
+    assert "R " in win.status_labels["measurement"].text()
+    win.actionTriggered.emit("measure")                               # 3-3 以降: ログに案内だけ
+    assert "3-3" in win.log_view.toPlainText()
+
+
+def test_gui_real_start_without_measurement(qtbot, tmp_path):
+    from fakes import fake_platform, write_config
+    from obs_autocrop.gui.app import main as gui_main
+    win = gui_main(config_path=write_config(tmp_path), platform=fake_platform(tmp_path),
+                   state_dir=tmp_path / "state", run=False)
+    qtbot.addWidget(win)
+    assert win._controller.record is None and win.status_labels["measurement"].text() == "なし"
+    assert not win.buttons["apply"].isEnabled()

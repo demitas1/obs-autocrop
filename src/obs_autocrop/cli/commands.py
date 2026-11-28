@@ -444,7 +444,4 @@ def gui(ctx: Context, args) -> int:
         from obs_autocrop.gui.app import main as gui_main
     except ImportError as e:
         raise ConfigError(f"GUI には PyQt6 が必要です: pip install -e '.[gui]'（{e}）") from e
-    try:
-        return gui_main([], mock=args.mock)
-    except NotImplementedError as e:
-        raise ConfigError(str(e)) from e
+    return gui_main([], mock=args.mock, config_path=ctx.config_path)

@@ -119,7 +119,7 @@ def build_parser() -> argparse.ArgumentParser:
     add_transition(p)
     p.set_defaults(func=commands.adjust)
 
-    p = sub.add_parser("gui", help="GUI を開く（Phase 3。いまは --mock の画面モックのみ）")
+    p = sub.add_parser("gui", help="GUI を開く（Phase 3、作成中）")
     p.add_argument("--mock", action="store_true", help="機能なしの画面モック（OBS・カメラに触れない。デザインレビュー用）")
     p.set_defaults(func=commands.gui)
 

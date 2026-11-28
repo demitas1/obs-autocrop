@@ -106,6 +106,8 @@ expected_after_edit(rec) -> 4×2
 
 - 編集していなければ `expected_after_edit` は R の四隅と一致する（単体テストで確認する）。
 - 微調整（クロップ、2-5）と四隅の編集は独立。四隅を編集すると R が変わるため、クロップの微調整はやり直しになる（確認を出す）。
+- 実装（段階 3-2）: `recompute(rec, quad)`、`reset(rec)`（計測した四隅に戻す）、`is_edited` / `current_quad` / `measured_quad`、`expected_after_edit(rec)`。`verify.expected_corners` は編集済みなら `expected_after_edit` を使い、警告「台形補正を手動調整しています」を出す。合成画像で、編集後の行列を OBS（偽物）に適用 → verify が `OK`、編集前の期待値（R の四隅）では `NG` になることを確認した。
+- 計測時の生のフレームは `images/<時刻>-frame.jpg`（JPEG 品質 95）に保存し、`MeasurementRecord.images.frame` から参照する。これより前の計測結果には画像のパスがない（GUI は「計測時の画像がありません」と表示する）。
 
 ### 5.2 スレッドと確認
 
@@ -138,7 +140,7 @@ ObsPreviewWorker（QThread、別の websocket 接続） ── GetSourceScreensh
 | 段階 | 内容 | 確認 |
 |---|---|---|
 | 3-1（**完了** 2026-11-28。レビューで縦横比の固定・文言・タブ名を変更） | **画面のモック（デザインレビュー）**: 機能なしの画面部品だけで、画面の切り替え・ボタン・ダイアログの見た目と操作感を確かめる（8章）。pytest-qt の追加 | ユーザーのレビュー。指摘を反映してから次へ |
-| 3-2 | 本書の更新（レビューの結果）、`app/corners.py`、フレーム画像の保存（`images.frame`）、verify の期待値（決定 2）、`obs-autocrop gui` の起動（モックの画面部品をそのまま使う） | 単体テスト |
+| 3-2（**完了** 2026-11-28） | 本書の更新（レビューの結果）、`app/corners.py`、フレーム画像の保存（`images.frame`）、verify の期待値（決定 2）、`obs-autocrop gui` の起動（モックの画面部品をそのまま使う） | 単体テスト |
 | 3-3 | `Controller`（状態遷移）、`TaskWorker`、`GuiInteraction`（確認の省略）、状態とログの表示 | pytest-qt（偽物） |
 | 3-4 | カメラのライブプレビュー（マーカーの重ね書き）→ 計測 → 計測結果の表示、マーカーの生成（メニュー） | 実機 |
 | 3-5 | OBS の起動・待機・接続、シーンファイルの書き込み（メニュー）、適用、確認、配置、元に戻す、OBS の出力のプレビュー（グリッド） | 実機 |

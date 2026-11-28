@@ -110,6 +110,9 @@ def expected_corners(rec: MeasurementRecord, mode: CropMode) -> np.ndarray:
     """期待する外側の四隅（画素中心の座標）。台形補正は R の四隅、補正なしは計測時の四隅。"""
     if mode == CropMode.PERSPECTIVE:
         rec.crop_for(mode)                              # 台形補正の結果がなければ StoreError
+        from obs_autocrop.app.corners import expected_after_edit, is_edited
+        if is_edited(rec):                              # 台形補正の手動調整（Phase 3、決定 2）
+            return expected_after_edit(rec)
         return rect_corners_edge(rec.measured_rect) - 0.5   # 微調整（2-5）しても期待は計測した R
     corners = rec.markers["corners"]
     return np.array([corners[str(rec.markers["positions"][p])] for p in POSITIONS], float)
@@ -160,6 +163,8 @@ class Verifier:
             shape["aspect_vs_record"] = round(shape["quad_aspect"] / rec.perspective["aspect"] - 1, 5)
         if mode == CropMode.PERSPECTIVE and rec.perspective and rec.perspective.get("rect_measured"):
             warnings.append("クロップは微調整されています（確認は計測した R に対して行います）")
+        if mode == CropMode.PERSPECTIVE and rec.perspective and rec.perspective.get("quad_measured"):
+            warnings.append("台形補正を手動調整しています（確認は調整後の行列で、マーカーが写るべき位置と比べます）")
         img_dir = self.store.root / "images"
         img_dir.mkdir(parents=True, exist_ok=True)
         path = img_dir / f"{dt.datetime.now():%Y%m%d-%H%M%S}-verify.jpg"
