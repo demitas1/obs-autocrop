@@ -38,6 +38,7 @@ class ApplyResult:
 class Applier:
     def __init__(self, cfg: AppConfig, session: ObsSession, store: StateStore, ui):
         self.cfg, self.session, self.store, self.ui = cfg, session, store, ui
+        self.snapshot_path: Path | None = None   # 適用前のスナップショット（保存した時点で設定。失敗時の戻し用）
 
     def decide_transition(self, transition: bool | None) -> bool:
         """Studio モードのトランジション。None なら確認する（配信・録画中は既定で「しない」）。"""
@@ -59,6 +60,7 @@ class Applier:
                 raise ConsistencyError(problems)
             warnings += [f"（--force）{p}" for p in problems]
         snap = self.store.save_snapshot(self.session.snapshot())
+        self.snapshot_path = snap
         self.session.set_perspective(rec.perspective_matrix if mode == CropMode.PERSPECTIVE else None)
         size = self.session.set_crop(crop)
         res = ApplyResult(mode.value, crop, size, snap, None, warnings)

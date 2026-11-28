@@ -197,3 +197,41 @@ def test_gui_real_start_without_measurement(qtbot, tmp_path):
     assert win._controller.record is None and win.status_labels["measurement"].text() == "なし"
     assert not win.buttons["apply"].isEnabled()
     win._controller.shutdown()
+
+
+def test_steps_indicator():
+    from obs_autocrop.gui.state import steps
+
+    def kinds(state, **kw):
+        args = dict(has_measurement=False, connected=False, applied=False, verdict="")
+        args.update(kw)
+        return {k: kind for k, _, kind in steps(state, **args)}
+
+    k = kinds(State.IDLE)
+    assert k["preview"] == "next" and k["measure"] == "todo"
+    assert kinds(State.PREVIEWING)["preview"] == "current" and kinds(State.PREVIEWING)["measure"] == "next"
+    k = kinds(State.MEASURED, has_measurement=True)
+    assert k["measure"] == "done" and k["launch"] == "next"
+    k = kinds(State.CONNECTED, has_measurement=True, connected=True)
+    assert k["apply"] == "next"
+    k = kinds(State.CONNECTED, has_measurement=True, connected=True, applied=True)
+    assert k["verify"] == "next"
+    k = kinds(State.CONNECTED, has_measurement=True, connected=True, applied=True, verdict="OK_SCALED")
+    assert k["verify"] == "done" and k["adjust"] == "optional"
+    k = kinds(State.CONNECTED, has_measurement=True, connected=True, applied=True, verdict="NG")
+    assert k["verify"] == "ng" and "next" not in k.values()
+
+
+def test_apply_dialog_transition_only_when_streaming(qtbot):
+    from obs_autocrop.gui.main_window import ANCHOR_LABELS
+    info = dialogs.ApplyInfo("2026-11-28T10:00:00", "台形補正（perspective）", "x=1 y=2 w=3 h=4", "top-center",
+                             dict(ANCHOR_LABELS), filter_action="install", studio=True, output_active=False)
+    d = dialogs.ApplyDialog(info)
+    qtbot.addWidget(d)
+    assert not d.transition_box.isVisibleTo(d) and d.choice() == dialogs.ApplyChoice("top-center", True)
+    d2 = dialogs.ApplyDialog(dialogs.ApplyInfo(**{**info.__dict__, "output_active": True}), allow_skip=False)
+    qtbot.addWidget(d2)
+    d2.anchor.setCurrentIndex(0)
+    d2.transition_box.setChecked(False)
+    assert d2.transition_box.isVisibleTo(d2) and not d2.skip_box.isVisibleTo(d2)
+    assert d2.choice() == dialogs.ApplyChoice("top-left", False)

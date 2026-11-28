@@ -270,7 +270,7 @@ class MockController:
             if self.ask("transition", "トランジション", "Studio モードです。配置をプログラムにも反映するためトランジションを実行しますか。",
                         "実行しない場合はプレビューにのみ反映されます。", "トランジション"):
                 w.log("トランジションしました（モック）")
-        elif name in ("restore", "restore_pick"):
+        elif name in ("restore", "restore_pick", "restore_start"):
             path = "~/.local/state/obs-autocrop/snapshots/20261128-101500-000.json"
             if name == "restore_pick":
                 items = [path, path.replace("101500", "094012"), path.replace("101500", "090130")]

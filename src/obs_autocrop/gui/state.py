@@ -52,3 +52,48 @@ def enabled_actions(state: State, *, perspective: bool, has_measurement: bool) -
     if not has_measurement:
         acts -= {"apply", "verify", "crop_reset", "crop_save", "corner_edit", "scene_write"}
     return acts
+
+
+# ---------------------------------------------------------------- 段階の表示（docs/UI_FLOW_phase3.md 7.3、段階 3-5b）
+
+STEPS = (("preview", "プレビュー"), ("measure", "計測"), ("launch", "OBS 起動"), ("apply", "適用"),
+         ("verify", "確認"), ("adjust", "微調整"))
+# 表示の種類: done（済み）、current（実行中）、next（次にする）、ng（確認が NG）、todo（まだ）、optional（任意）
+
+
+def steps(state: State, *, has_measurement: bool, connected: bool, applied: bool,
+          verdict: str = "") -> list[tuple[str, str, str]]:
+    """段階ごとの (名前, 表示名, 種類)。状態と、このセッションでの操作の記録から決める。"""
+    done = {
+        "preview": has_measurement,          # 計測結果があればプレビューは済んだものとする
+        "measure": has_measurement,
+        "launch": connected,
+        "apply": applied,
+        "verify": applied and verdict in ("OK", "OK_SCALED"),
+        "adjust": False,
+    }
+    current = {State.PREVIEWING: "preview", State.MEASURING: "measure", State.LAUNCHING: "launch",
+               State.EDITING_CORNERS: "adjust"}.get(state)
+    ng = applied and verdict == "NG"
+    if ng:
+        nxt = None                           # 確認が NG: 次の段階は示さない（取り消し・計測し直し・微調整はユーザーが選ぶ）
+    elif state == State.PREVIEWING:
+        nxt = "measure"
+    elif current is not None:
+        nxt = None
+    else:
+        nxt = next((k for k, _ in STEPS if not done[k]), None)
+    out = []
+    for key, label in STEPS:
+        if key == current:
+            kind = "current"
+        elif key == "verify" and ng:
+            kind = "ng"
+        elif done[key]:
+            kind = "done"
+        elif key == nxt:
+            kind = "next" if key != "adjust" else "optional"
+        else:
+            kind = "todo"
+        out.append((key, label, kind))
+    return out

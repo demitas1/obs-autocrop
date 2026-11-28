@@ -15,7 +15,7 @@ from PyQt6.QtWidgets import (QCheckBox, QComboBox, QFormLayout, QGridLayout, QGr
                              QSplitter, QTabWidget, QToolButton, QVBoxLayout, QWidget)
 
 from obs_autocrop.gui.preview import CornerEditor, PreviewView
-from obs_autocrop.gui.state import ACTIONS, LABELS, State, enabled_actions
+from obs_autocrop.gui.state import ACTIONS, LABELS, State, enabled_actions, steps
 from obs_autocrop.models import CropRect
 from obs_autocrop.obsctl.layout import ANCHORS
 
@@ -67,7 +67,9 @@ class MainWindow(QMainWindow):
         self.progress.setRange(0, 0)
         self.progress.hide()
         self.statusBar().addPermanentWidget(self.progress)
+        self.close_guard = None                # () -> bool。False なら閉じない（コントローラが設定）
         self.set_state(State.IDLE, perspective=True, has_measurement=False)
+        self.set_steps(steps(State.IDLE, has_measurement=False, connected=False, applied=False))
 
     # ------------------------------------------------------------ 組み立て
 
@@ -154,6 +156,12 @@ class MainWindow(QMainWindow):
         side = QWidget()
         lay = QVBoxLayout(side)
 
+        self.steps_label = QLabel()
+        self.steps_label.setTextFormat(Qt.TextFormat.RichText)
+        self.steps_label.setWordWrap(True)
+        self.steps_label.setToolTip("作業の段階（✓ 済み、太字は次にすること、赤は確認が NG）")
+        lay.addWidget(self.steps_label)
+
         g = QGroupBox("状態")
         form = QFormLayout(g)
         self.status_labels = {}
@@ -187,8 +195,14 @@ class MainWindow(QMainWindow):
         self.restore_btn.setToolButtonStyle(Qt.ToolButtonStyle.ToolButtonTextOnly)
         self.restore_btn.setSizePolicy(self.buttons["apply"].sizePolicy())
         rm = QMenu(self.restore_btn)
-        rm.addAction("直前の状態に戻す", lambda: self.actionTriggered.emit("restore"))
-        rm.addAction("スナップショットの一覧から選ぶ…", lambda: self.actionTriggered.emit("restore_pick"))
+        self.undo_actions = {
+            "restore": rm.addAction("直前の操作を取り消す", lambda: self.actionTriggered.emit("restore")),
+            "restore_start": rm.addAction("開始時に戻す（すべて取り消す）",
+                                          lambda: self.actionTriggered.emit("restore_start")),
+        }
+        rm.addSeparator()
+        self.undo_actions["restore_pick"] = rm.addAction("スナップショットの一覧から選ぶ…",
+                                                         lambda: self.actionTriggered.emit("restore_pick"))
         self.restore_btn.setMenu(rm)
         self.restore_btn.clicked.connect(lambda: self.actionTriggered.emit("restore"))
         grid.addWidget(self.restore_btn, 2, 1)
@@ -366,6 +380,25 @@ class MainWindow(QMainWindow):
     def set_busy_message(self, text: str) -> None:
         self.statusBar().showMessage(text)
 
+    def set_steps(self, items: list[tuple[str, str, str]]) -> None:
+        """段階の表示（gui/state.py の steps の結果）。"""
+        style = {"done": ("✓ ", "color:#1e8e3e;"), "current": ("▶ ", "background:#1a73e8;color:white;"),
+                 "next": ("", "font-weight:bold;text-decoration:underline;"), "ng": ("✗ ", "color:#c5221f;font-weight:bold;"),
+                 "optional": ("", "font-weight:bold;color:palette(mid);"), "todo": ("", "color:palette(mid);")}
+        parts = []
+        for _, label, kind in items:
+            mark, css = style[kind]
+            parts.append(f'<span style="{css}">&nbsp;{mark}{html.escape(label)}&nbsp;</span>')
+        self.steps_label.setText(" → ".join(parts))
+        self.step_items = items
+
+    def set_undo_available(self, last: bool, start: bool) -> None:
+        self.undo_actions["restore"].setEnabled(last)
+        self.undo_actions["restore_start"].setEnabled(start)
+
     def closeEvent(self, event) -> None:
+        if self.close_guard is not None and not self.close_guard():
+            event.ignore()
+            return
         self.closing.emit()
         super().closeEvent(event)

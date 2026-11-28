@@ -7,6 +7,8 @@
 段階 3-4: カメラのライブプレビュー（マーカーの重ね書き）→ 計測 → 計測結果の表示、マーカーの生成。
 段階 3-5: OBS の起動・接続、適用・確認・配置・元に戻す、射影補正のフィルタ、シーンファイルの書き込み、
 OBS の出力のプレビュー（別の websocket 接続、グリッド）。
+段階 3-5b（docs/UI_FLOW_phase3.md 6・7章）: 作業の開始時のスナップショットと取り消し（直前・開始時）、閉じるときの確認、
+適用の質問をまとめたダイアログ（Studio モードでは常にトランジション、失敗したら自動で戻す）、段階の表示。
 """
 
 from __future__ import annotations
@@ -35,7 +37,7 @@ from obs_autocrop.gui import dialogs
 from obs_autocrop.gui.interaction import GuiInteraction
 from obs_autocrop.gui.main_window import ANCHOR_LABELS, MainWindow
 from obs_autocrop.gui.preview import CYAN, GREEN, RED, YELLOW, Overlay
-from obs_autocrop.gui.state import State
+from obs_autocrop.gui.state import State, steps
 from obs_autocrop.gui.workers import CameraPreviewWorker, ObsPreviewWorker, TaskRunner
 
 CONNECTED_STATES = (State.CONNECTED, State.EDITING_CORNERS)
@@ -67,6 +69,15 @@ class Controller:
         self.obs_preview_fps = 3.0
         self.anchor = cfg.layout.anchor
         win.anchorChanged.connect(self.on_anchor_changed)
+        # 作業（GUI の起動から閉じるまで）の記録: 取り消しと段階の表示に使う
+        self.start_snapshot: Path | None = None             # 最初に OBS を変える直前の状態
+        self.undo_stack: list[tuple[str, Path]] = []        # (操作の種類, その操作の直前のスナップショット)
+        self.changed = False                                # 開始時から OBS を変えたか
+        self.applied = False                                # この作業で適用したか
+        self.verdict = ""                                   # 最後の確認の判定
+        self.apply_choice: dialogs.ApplyChoice | None = None
+        self._closing_ok = False
+        win.close_guard = self.can_close
         self.policy = dialogs.ConfirmPolicy()
         self.ui = GuiInteraction(win, self.policy)
         self.ui.logged.connect(win.log)
@@ -91,6 +102,14 @@ class Controller:
     def set_state(self, state: State) -> None:
         self.state = state
         self.win.set_state(state, perspective=self.perspective, has_measurement=self.record is not None)
+        self.update_steps()
+
+    def update_steps(self) -> None:
+        connected = self.session is not None
+        self.win.set_steps(steps(self.state, has_measurement=self.record is not None, connected=connected,
+                                 applied=self.applied, verdict=self.verdict))
+        self.win.set_undo_available(connected and bool(self.undo_stack),
+                                    connected and self.changed and self.start_snapshot is not None)
 
     def idle_state(self) -> State:
         return State.MEASURED if self.record is not None else State.IDLE
@@ -126,8 +145,8 @@ class Controller:
             msg = "\n".join(f"・{p}" for p in exc.problems)
         else:
             msg = str(exc) or type(exc).__name__
-        hint = ""
-        if self.last_snapshot:
+        hint = getattr(exc, "rollback_note", "")
+        if not hint and self.last_snapshot:
             hint = f"OBS に途中まで適用されている場合は「元に戻す」で戻せます（{self.last_snapshot}）。"
         self.win.log(f"エラー: {msg}", "error")
         dialogs.show_error(self.win, code, msg, hint)
@@ -346,6 +365,7 @@ class Controller:
             self.win.set_status(obs="終了中")
 
     def shutdown(self) -> None:
+        self._closing_ok = True
         self.poll.stop()
         self.ui.cancel.set()
         if self.camera is not None:
@@ -368,8 +388,9 @@ class Controller:
             "apply": self.apply,
             "verify": self.verify,
             "layout": self.layout,
-            "restore": lambda: self.restore(pick=False),
-            "restore_pick": lambda: self.restore(pick=True),
+            "restore": self.undo,
+            "restore_start": self.revert_to_start,
+            "restore_pick": self.restore_pick,
             "perspective_install": lambda: self.perspective_filter("install"),
             "perspective_reinstall": lambda: self.perspective_filter("reinstall"),
             "perspective_remove": lambda: self.perspective_filter("remove"),
@@ -543,38 +564,139 @@ class Controller:
             done(result)
             if self.state == State.WORKING:
                 self.set_state(back)
+            self.update_steps()
 
-        self.run(task, busy=State.WORKING, back=back, done=ok, message=message)
+        def err(exc):
+            self.set_state(back)
+            self.update_steps()
+            self.show_error(exc)
+
+        self.set_state(State.WORKING)
+        self.win.set_busy_message(message)
+        self.runner.submit(task, lambda r: (self.win.set_busy_message(""), ok(r)),
+                           lambda e: (self.win.set_busy_message(""), err(e)))
+
+    # ------------------------------------------------------------ 作業のスナップショット（作業スレッドで呼ぶ）
+
+    def _begin(self, session: ObsSession) -> None:
+        """最初に OBS を変える直前の状態を保存する（作業につき 1 つ）。"""
+        if self.start_snapshot is None:
+            self.start_snapshot = self.store.save_snapshot(session.snapshot())
+
+    def _push(self, session: ObsSession, kind: str) -> Path:
+        """操作の直前の状態を保存して取り消しの一覧に積む。"""
+        self._begin(session)
+        path = self.store.save_snapshot(session.snapshot())
+        self.undo_stack.append((kind, path))
+        self.last_snapshot = path
+        self.changed = True
+        return path
+
+    def _transition_for(self, what: str) -> bool:
+        """Studio モードでは常にトランジションする。配信・録画中だけ確認する（UI スレッド）。"""
+        st = self.obs_status
+        if st is None or not st.studio_mode:
+            return False
+        if st.recording or st.streaming:
+            return dialogs.ask_transition(self.win, what)
+        return True
+
+    @staticmethod
+    def _restore_and_transition(session: ObsSession, snap, transition: bool) -> list[str]:
+        items = session.restore(snap)
+        if transition:
+            session.ws.trigger_studio_transition()
+            items.append("トランジション")
+        return items
+
+    # ------------------------------------------------------------ 適用・確認・配置
 
     def on_anchor_changed(self, anchor: str) -> None:
         self.anchor = anchor
         self.win.set_status(layout=ANCHOR_LABELS.get(anchor, anchor) + "（「配置」で反映）")
+
+    def apply_info(self, rec: MeasurementRecord) -> dialogs.ApplyInfo:
+        mode, st = self.cfg.mode, self.obs_status
+        filter_action = ""
+        if mode == CropMode.PERSPECTIVE and st is not None:
+            if st.perspective is None:
+                filter_action = "install"
+            elif not st.perspective.up_to_date:
+                filter_action = "reinstall"
+        return dialogs.ApplyInfo(
+            measurement=f"{rec.timestamp}{'（' + rec.label + '）' if rec.label else ''}",
+            mode="台形補正（perspective）" if mode == CropMode.PERSPECTIVE else "補正なし（bbox）",
+            crop=render.rect(rec.crop_for(mode)), anchor=self.anchor, anchors=dict(ANCHOR_LABELS),
+            filter_action=filter_action, studio=bool(st and st.studio_mode),
+            output_active=bool(st and (st.recording or st.streaming)), layout=self.cfg.layout.enabled)
 
     def apply(self) -> None:
         rec, mode = self.record, self.cfg.mode
         if rec is None:
             self.win.log("計測結果がありません", "warn")
             return
-        if not self.ask("apply", "適用", f"OBS の射影補正・クロップ・配置を変更します（{mode.value}）。",
-                        "適用前の状態は保存し、「元に戻す」で戻せます。整合チェックで Crop/Pad を一瞬外します。", "適用"):
+        try:
+            info = self.apply_info(rec)
+        except StoreError as e:            # 台形補正の結果がない計測結果など
+            self.show_error(e)
             return
-        flow, layout = self._flow(), self.cfg.layout.enabled
+        if self.apply_choice is not None and not self.policy.should_ask("apply") and not info.output_active:
+            choice = self.apply_choice
+            self.win.log(f"（確認を省略）適用: 配置 {choice.anchor}")
+        else:
+            choice, skip = dialogs.ask_apply(self.win, info, allow_skip=not info.output_active)
+            if choice is None:
+                self.win.log("適用: 中止しました", "warn")
+                return
+            self.apply_choice = choice
+            if skip:
+                self.policy.skip("apply")
+        anchor = choice.anchor
+        transition = info.studio and choice.transition
+        if anchor != self.anchor:
+            self.win.set_anchor(anchor)
+            self.anchor = anchor
+        layout = self.cfg.layout.enabled
 
         def fn(session):
+            self._begin(session)
+            self.changed = True
             if mode == CropMode.PERSPECTIVE:
-                flow.ensure_perspective(session)
-            res = Applier(self.cfg, session, self.store, self.ui).apply(rec, mode, layout=layout, anchor=self.anchor)
+                pf = session.perspective
+                fst = pf.status()
+                if not fst.exists:
+                    pf.install(enabled=True, outside_black=self.cfg.perspective.outside_black)
+                    self.ui.info(f"射影補正のフィルタ {pf.name!r} を追加しました")
+                elif not fst.up_to_date:
+                    pf.reinstall()
+                    self.ui.info(f"射影補正のフィルタ {pf.name!r} を作り直しました")
+            applier = Applier(self.cfg, session, self.store, self.ui)
+            try:
+                res = applier.apply(rec, mode, layout=layout, anchor=anchor, transition=transition)
+            except BaseException as e:
+                snap = applier.snapshot_path
+                if snap is not None:           # OBS を変え始めた後の失敗: 適用前に戻す
+                    try:
+                        session.restore(self.store.load_snapshot(snap))
+                        e.rollback_note = f"適用前の状態に自動で戻しました（{snap}）。"
+                    except Exception as e2:     # noqa: BLE001
+                        e.rollback_note = (f"適用前の状態に戻せませんでした（{e2}）。「元に戻す」→「スナップショットの"
+                                           f"一覧から選ぶ」で {snap} を選んでください。")
+                raise
+            self.undo_stack.append(("apply", res.snapshot))
             self.last_snapshot = res.snapshot
             return res
 
         def done(res: ApplyResult):
+            self.applied = True
+            self.verdict = ""
             self.win.set_verdict("")
             for line in render.apply_result(res).splitlines():
                 self.win.log(line, "ok" if res.size_ok and not line.startswith("WARN") else "warn")
             for w in res.warnings:
                 self.win.log(w, "warn")
-            self.win.log(f"適用前の状態: {res.snapshot}（「元に戻す」で戻せます）")
-            self.win.set_status(layout=ANCHOR_LABELS.get(self.anchor, self.anchor))
+            self.win.log(f"適用前の状態: {res.snapshot}（「元に戻す」で取り消せます）")
+            self.win.set_status(layout=ANCHOR_LABELS.get(anchor, anchor))
             self.win.show_tab("obs")
 
         self.obs_task(fn, done, "適用しています…")
@@ -591,6 +713,7 @@ class Controller:
 
         def done(res: VerifyResult):
             j = res.judgement
+            self.verdict = j.verdict
             self.win.set_verdict(j.verdict, f"四隅のずれ 最大 {j.max_err}px  倍率 {j.scale:.5f}  残差 最大 {j.residual}px")
             for line in render.verify_result(res).splitlines():
                 level = "warn" if line.startswith("WARN") else ("ok" if res.ok else "error") if line.startswith("確認") \
@@ -601,12 +724,11 @@ class Controller:
 
     def layout(self) -> None:
         anchor = self.anchor
+        transition = self._transition_for("配置")
 
         def fn(session):
-            snap = self.store.save_snapshot(session.snapshot())
-            self.last_snapshot = snap
-            lo = session.layout(anchor, Applier(self.cfg, session, self.store, self.ui).decide_transition(None))
-            return snap, lo
+            snap = self._push(session, "layout")
+            return snap, session.layout(anchor, transition)
 
         def done(r):
             snap, lo = r
@@ -614,23 +736,83 @@ class Controller:
                          + ("" if not lo.studio_mode else ("（トランジション済み）" if lo.transitioned else
                                                            "（Studio モード: プレビューのみ。プログラムへはトランジション）")),
                          "ok")
-            self.win.log(f"配置前の状態: {snap}（「元に戻す」で戻せます）")
+            self.win.log(f"配置前の状態: {snap}（「元に戻す」で取り消せます）")
             self.win.set_status(layout=ANCHOR_LABELS.get(anchor, anchor))
 
         self.obs_task(fn, done, "配置しています…")
 
-    def restore(self, pick: bool = False) -> None:
+    # ------------------------------------------------------------ 取り消し（元に戻す）
+
+    KIND_LABELS = {"apply": "適用", "layout": "配置", "filter": "射影補正のフィルタ", "restore": "一覧からの復元"}
+
+    def undo(self) -> None:
+        """直前の操作を取り消す（押すたびに 1 つ前へ）。"""
+        if not self.undo_stack:
+            self.win.log("取り消す操作がありません（「スナップショットの一覧から選ぶ」で過去の状態に戻せます）", "warn")
+            return
+        kind, path = self.undo_stack[-1]
+        label = self.KIND_LABELS.get(kind, kind)
+        try:
+            snap = self.store.load_snapshot(path)
+        except StoreError as e:
+            self.show_error(e)
+            return
+        if not self.ask("restore", "元に戻す", f"直前の操作（{label}）を取り消します。",
+                        "射影補正（行列・有効状態）、Crop/Pad、シーンアイテムの配置を、その操作の前の状態に戻します。", "取り消す"):
+            return
+        transition = self._transition_for("取り消し")
+
+        def done(items):
+            if self.undo_stack and self.undo_stack[-1] == (kind, path):
+                self.undo_stack.pop()
+            self.applied = any(k == "apply" for k, _ in self.undo_stack)
+            self.verdict = ""
+            self.win.set_verdict("")
+            self.win.log(f"取り消しました（{label}）: " + "、".join(items), "ok")
+            self.store.log({"cmd": "restore", "snapshot": str(path), "done": items, "gui": "undo"})
+
+        self.obs_task(lambda session: self._restore_and_transition(session, snap, transition), done, "取り消しています…")
+
+    def revert_to_start(self, then: Callable | None = None) -> None:
+        """開始時の状態に戻す（すべて取り消す）。then は戻せたあとに呼ぶ（閉じるときに使う）。"""
+        if self.start_snapshot is None or not self.changed:
+            self.win.log("この作業ではまだ OBS を変えていません", "warn")
+            return
+        path = self.start_snapshot
+        try:
+            snap = self.store.load_snapshot(path)
+        except StoreError as e:
+            self.show_error(e)
+            return
+        if then is None and not self.ask("restore", "開始時に戻す", "この作業で OBS に行った変更をすべて取り消します。",
+                                         f"作業の開始時の状態（{path.name}）に戻します。", "すべて取り消す"):
+            return
+        transition = self._transition_for("取り消し")
+
+        def done(items):
+            self.undo_stack.clear()
+            self.changed = self.applied = False
+            self.verdict = ""
+            self.win.set_verdict("")
+            self.win.log("開始時の状態に戻しました: " + "、".join(items), "ok")
+            self.store.log({"cmd": "restore", "snapshot": str(path), "done": items, "gui": "start"})
+            if then:
+                then()
+
+        self.obs_task(lambda session: self._restore_and_transition(session, snap, transition), done,
+                      "開始時の状態に戻しています…")
+
+    def restore_pick(self) -> None:
+        """スナップショットの一覧から選んで戻す（過去の作業のものも選べる。この操作も取り消せる）。"""
         snaps = self.store.snapshots()
         if not snaps:
             self.win.log("スナップショットがありません", "warn")
             return
-        path = snaps[0]
-        if pick:
-            items = [str(p) for p in snaps[:20]]
-            choice, ok = QInputDialog.getItem(self.win, "元に戻す", "スナップショット（新しい順）", items, 0, False)
-            if not ok:
-                return
-            path = Path(choice)
+        items = [str(p) for p in snaps[:20]]
+        choice, ok = QInputDialog.getItem(self.win, "元に戻す", "スナップショット（新しい順）", items, 0, False)
+        if not ok:
+            return
+        path = Path(choice)
         try:
             snap = self.store.load_snapshot(path)
         except StoreError as e:
@@ -639,24 +821,32 @@ class Controller:
         if not self.ask("restore", "元に戻す", f"{path.name}（{snap.timestamp}）の状態に戻します。",
                         "射影補正（行列・有効状態）、Crop/Pad、シーンアイテムの配置をまとめて戻します。", "戻す"):
             return
+        transition = self._transition_for("復元")
+
+        def fn(session):
+            self._push(session, "restore")
+            return self._restore_and_transition(session, snap, transition)
 
         def done(items):
-            self.win.log("戻しました: " + "、".join(items), "ok")
-            self.store.log({"cmd": "restore", "snapshot": str(path), "done": items})
+            self.verdict = ""
             self.win.set_verdict("")
+            self.win.log("戻しました: " + "、".join(items), "ok")
+            self.store.log({"cmd": "restore", "snapshot": str(path), "done": items, "gui": "pick"})
 
-        self.obs_task(lambda session: session.restore(snap), done, "元に戻しています…")
+        self.obs_task(fn, done, "元に戻しています…")
 
     def perspective_filter(self, action: str) -> None:
         what, detail = {
             "install": ("追加", "カメラのソースの先頭に追加します（単位行列＝素通し）。シーンコレクションが変わります。"),
             "reinstall": ("作り直し", "シェーダーの版を更新します。行列と有効状態は引き継ぎます。"),
-            "remove": ("削除", "シーンコレクションが変わります。台形補正は使えなくなります。"),
+            "remove": ("削除", "シーンコレクションが変わります。台形補正は使えなくなります。取り消しでは元に戻りません"
+                              "（追加し直す必要があります）。"),
         }[action]
         if not self.ask("perspective_filter", "射影補正のフィルタ", f"射影補正のフィルタを{what}します。", detail, what):
             return
 
         def fn(session):
+            self._push(session, "filter")
             pf = session.perspective
             if action == "install":
                 pf.install(enabled=True, outside_black=self.cfg.perspective.outside_black)
@@ -668,6 +858,28 @@ class Controller:
 
         self.obs_task(fn, lambda w: (self.win.log(f"射影補正のフィルタを{w}しました", "ok"),
                                      self.show_obs_status(self.obs_status)), f"射影補正のフィルタを{what}しています…")
+
+    # ------------------------------------------------------------ 閉じる
+
+    def can_close(self) -> bool:
+        """ウィンドウを閉じてよいか（MainWindow.close_guard）。"""
+        if self._closing_ok:
+            return True
+        if self.runner.busy:
+            dialogs.inform(self.win, "obs-autocrop", "作業が終わるまでお待ちください（実行中の作業は中止できません）。")
+            return False
+        if self.session is not None and self.changed and self.start_snapshot is not None:
+            answer = dialogs.ask_close(self.win)
+            if answer == "cancel":
+                return False
+            if answer == "revert":
+                self.revert_to_start(then=self._close_now)
+                return False
+        return True
+
+    def _close_now(self) -> None:
+        self._closing_ok = True
+        self.win.close()
 
     # ------------------------------------------------------------ シーンファイルの書き込み（OBS の終了中）
 

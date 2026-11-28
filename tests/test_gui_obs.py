@@ -37,8 +37,19 @@ def asked(monkeypatch):
     def ask(parent, policy, kind, title, message, detail="", ok_text="実行", allow_skip=True):
         log["ask"].append(kind)
         return True
+    def ask_apply(parent, info, allow_skip=True):
+        log["ask"].append("apply")
+        log["apply_info"] = info
+        return dialogs.ApplyChoice(log.get("anchor", info.anchor), True), False
+
     monkeypatch.setattr(dialogs, "ask", ask)
-    monkeypatch.setattr(dialogs, "show_error", lambda p, code, msg, hint="": log["error"].append((code, msg)))
+    monkeypatch.setattr(dialogs, "ask_apply", ask_apply)
+    monkeypatch.setattr(dialogs, "ask_transition", lambda parent, what: log["ask"].append("transition") or True)
+    monkeypatch.setattr(dialogs, "ask_close", lambda parent: log["ask"].append("close") or log.get("close", "keep"))
+    monkeypatch.setattr(dialogs, "inform", lambda parent, title, text: log["inform"].append(text))
+    monkeypatch.setattr(dialogs, "show_error",
+                        lambda p, code, msg, hint="": log["error"].append((code, msg, hint)))
+    log["inform"] = []
     return log
 
 
@@ -88,7 +99,7 @@ def test_apply_verify_layout_restore(qtbot, tmp_path, asked):
     c.on_action("apply")
     qtbot.waitUntil(lambda: "適用前の状態" in win.log_view.toPlainText(), timeout=10000)
     assert c.state == State.CONNECTED and not asked["error"]
-    assert "apply" in asked["ask"] and "transition" in asked["ask"]           # Studio モード: トランジションも確認
+    assert asked["ask"] == ["apply"]                                          # 質問は適用のダイアログだけ
     r = c.record.perspective_rect
     assert obs.get_source_size(obs.source) == (r.w, r.h) and obs.transitions == 1
     assert c.last_snapshot is not None and c.last_snapshot.exists()
@@ -103,8 +114,8 @@ def test_apply_verify_layout_restore(qtbot, tmp_path, asked):
     c.on_action("layout")
     qtbot.waitUntil(lambda: "配置しました（top-left）" in win.log_view.toPlainText(), timeout=5000)
 
-    c.on_action("restore")
-    qtbot.waitUntil(lambda: "戻しました" in win.log_view.toPlainText(), timeout=5000)
+    c.on_action("restore")                                                    # 直前の操作（配置）を取り消す
+    qtbot.waitUntil(lambda: "取り消しました（配置）" in win.log_view.toPlainText(), timeout=5000)
     assert "restore" in asked["ask"] and c.state == State.CONNECTED
     c.shutdown()
 
@@ -117,7 +128,8 @@ def test_apply_consistency_error_shows_dialog(qtbot, tmp_path, asked):
     c.on_action("apply")
     qtbot.waitUntil(lambda: bool(asked["error"]), timeout=10000)
     assert asked["error"][0][0] in (3, 4) and c.state == State.CONNECTED
-    assert "perspective_filter" in asked["ask"]                               # フィルタがない → 追加の確認
+    assert asked["apply_info"].filter_action == "install"                     # フィルタがない → ダイアログで明示
+    assert any(f["name"] == "Perspective" for f in obs.filters)               # 適用の中で追加した
     c.shutdown()
 
 
@@ -156,4 +168,117 @@ def test_scene_write(qtbot, tmp_path, asked, monkeypatch):
     qtbot.waitUntil(lambda: "シーンファイルを書き込みました" in win.log_view.toPlainText(), timeout=5000)
     assert seen == [True] and "scene_write" in asked["ask"] and scene.read_bytes() != before
     assert list((tmp_path / "state" / "backups").iterdir()) and c.state == State.MEASURED
+    c.shutdown()
+
+
+# ---------------------------------------------------------------- 段階 3-5b
+
+def crop_of(obs):
+    return dict(next(f for f in obs.filters if f["name"] == "Crop/Pad")["settings"])
+
+
+def test_undo_steps_back_and_revert_to_start(qtbot, tmp_path, asked):
+    obs = fake_obs()
+    win, c, plat = start(qtbot, tmp_path, obs)
+    connected(qtbot, c)
+    original = crop_of(obs)
+    assert not win.undo_actions["restore"].isEnabled() and not win.undo_actions["restore_start"].isEnabled()
+    c.on_action("apply")
+    qtbot.waitUntil(lambda: c.applied and c.state == State.CONNECTED, timeout=10000)
+    c.on_action("layout")
+    qtbot.waitUntil(lambda: len(c.undo_stack) == 2 and c.state == State.CONNECTED, timeout=5000)
+    assert [k for k, _ in c.undo_stack] == ["apply", "layout"] and c.start_snapshot is not None
+    assert win.undo_actions["restore"].isEnabled() and win.undo_actions["restore_start"].isEnabled()
+    transitions = obs.transitions
+    c.on_action("restore")                                                     # 配置を取り消す
+    qtbot.waitUntil(lambda: len(c.undo_stack) == 1 and c.state == State.CONNECTED, timeout=5000)
+    assert c.applied and obs.transitions == transitions + 1                    # Studio モード: 取り消しもトランジション
+    c.on_action("restore")                                                     # 適用を取り消す
+    qtbot.waitUntil(lambda: not c.undo_stack and c.state == State.CONNECTED, timeout=5000)
+    assert not c.applied and crop_of(obs) == original
+    assert not win.undo_actions["restore"].isEnabled() and win.undo_actions["restore_start"].isEnabled()
+    c.on_action("apply")
+    qtbot.waitUntil(lambda: c.applied and c.state == State.CONNECTED, timeout=10000)
+    c.on_action("restore_start")
+    qtbot.waitUntil(lambda: "開始時の状態に戻しました" in win.log_view.toPlainText(), timeout=5000)
+    assert not c.changed and not c.undo_stack and crop_of(obs) == original
+    c.shutdown()
+
+
+def test_apply_failure_rolls_back(qtbot, tmp_path, asked):
+    obs = fake_obs()
+    win, c, plat = start(qtbot, tmp_path, obs)
+    connected(qtbot, c)
+    original = crop_of(obs)
+    pf = next(f for f in obs.filters if f["name"] == "Perspective")
+    matrix_before = {k: v for k, v in pf["settings"].items() if k.startswith("m")}
+
+    def broken(source, name, rect):
+        raise RuntimeError("クロップの設定に失敗（テスト）")
+    obs.set_crop = broken                                                      # 行列を設定した後で失敗する
+    c.on_action("apply")
+    qtbot.waitUntil(lambda: bool(asked["error"]), timeout=10000)
+    code, msg, hint = asked["error"][0]
+    assert "失敗（テスト）" in msg and "自動で戻しました" in hint
+    assert crop_of(obs) == original and not c.applied and not c.undo_stack
+    assert {k: v for k, v in pf["settings"].items() if k.startswith("m")} == matrix_before
+    c.shutdown()
+
+
+def test_apply_dialog_skip_reuses_choice(qtbot, tmp_path, asked):
+    asked["anchor"] = "top-right"
+    win, c, plat = start(qtbot, tmp_path, fake_obs())
+    connected(qtbot, c)
+    c.policy.skip("apply")                                                     # 省略は前回の選択があるときだけ効く
+    c.on_action("apply")
+    qtbot.waitUntil(lambda: c.applied and c.state == State.CONNECTED, timeout=10000)
+    assert asked["ask"] == ["apply"] and c.anchor == "top-right" and win.anchor_combo.currentData() == "top-right"
+    c.on_action("apply")
+    qtbot.waitUntil(lambda: len(c.undo_stack) == 2 and c.state == State.CONNECTED, timeout=10000)
+    assert asked["ask"] == ["apply"] and "（確認を省略）適用" in win.log_view.toPlainText()
+    c.shutdown()
+
+
+def test_streaming_asks_transition(qtbot, tmp_path, asked):
+    obs = fake_obs()
+    win, c, plat = start(qtbot, tmp_path, obs)
+    connected(qtbot, c)
+    obs.streaming = True
+    c.on_action("apply")                                                       # ダイアログの情報に配信中が出る
+    qtbot.waitUntil(lambda: c.applied and c.state == State.CONNECTED, timeout=10000)
+    c.on_action("layout")                                                      # 状態を取り直したので配信中
+    qtbot.waitUntil(lambda: "配置しました" in win.log_view.toPlainText(), timeout=5000)
+    assert "transition" in asked["ask"]
+    c.shutdown()
+
+
+def test_close_asks_when_changed_and_reverts(qtbot, tmp_path, asked):
+    obs = fake_obs()
+    win, c, plat = start(qtbot, tmp_path, obs)
+    connected(qtbot, c)
+    original = crop_of(obs)
+    assert win.close()                                                         # まだ OBS を変えていない: そのまま閉じる
+    (tmp_path / "b").mkdir()
+    win2, c2, _ = start(qtbot, tmp_path / "b", obs)
+    connected(qtbot, c2)
+    c2.on_action("apply")
+    qtbot.waitUntil(lambda: c2.applied and c2.state == State.CONNECTED, timeout=10000)
+    asked["close"] = "cancel"
+    assert not win2.close() and win2.isVisible()
+    asked["close"] = "revert"
+    assert not win2.close()                                                    # 戻してから閉じる
+    qtbot.waitUntil(lambda: not win2.isVisible(), timeout=5000)
+    assert crop_of(obs) == original
+    c2.shutdown()
+
+
+def test_close_while_busy_waits(qtbot, tmp_path, asked):
+    import threading
+    gate = threading.Event()
+    win, c, plat = start(qtbot, tmp_path, fake_obs(), running=False)
+    c.run(lambda: gate.wait(5))
+    assert not win.close() and asked["inform"]                                 # 作業中は閉じない
+    gate.set()
+    qtbot.waitUntil(lambda: not c.runner.busy, timeout=5000)
+    assert win.close()
     c.shutdown()
