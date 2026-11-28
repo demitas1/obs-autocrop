@@ -2,6 +2,7 @@
 
 TaskRunner（UI スレッド側）が関数を TaskWorker（作業スレッド、1 本）に渡し、結果か例外を UI スレッドで受け取る。
 OBS への操作はすべてここを通す（同じ websocket 接続を同時に使わない）。
+CameraPreviewWorker はカメラのライブプレビュー（段階 3-4）。作業スレッドとは別のスレッドで回す。
 """
 
 from __future__ import annotations
@@ -76,3 +77,27 @@ class TaskRunner(QObject):
     def shutdown(self, timeout_ms: int = 5000) -> None:
         self.thread.quit()
         self.thread.wait(timeout_ms)
+
+
+class CameraPreviewWorker(QThread):
+    """カメラのライブプレビュー（app.live.LivePreview を別スレッドで回す）。
+
+    stop() で止める（requestInterruption）。終わると QThread.finished が出る。その時点でカメラは解放済み。
+    """
+
+    frame_ready = pyqtSignal(object, object)    # 表示用の画像（BGR）、LiveInfo
+    failed = pyqtSignal(object)                 # 例外
+
+    def __init__(self, preview, parent: QObject | None = None):
+        super().__init__(parent)
+        self.setObjectName("obs-autocrop-camera")
+        self.preview = preview
+
+    def run(self) -> None:
+        try:
+            self.preview.run(self.isInterruptionRequested, self.frame_ready.emit)
+        except BaseException as e:      # noqa: BLE001  UI に渡して表示する
+            self.failed.emit(e)
+
+    def stop(self) -> None:
+        self.requestInterruption()

@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import io
+import time
 from dataclasses import dataclass, field
 from pathlib import Path
 
@@ -284,8 +285,15 @@ class FakeCap:
     def read(self):
         return True, self.frame.copy()
 
+    def grab(self):
+        time.sleep(1 / 30)         # 実機の 30fps 程度（プレビューのループが空回りしないように）
+        return True
+
+    def retrieve(self):
+        return True, self.frame.copy()
+
     def release(self):
-        pass
+        self.released = True
 
 
 @dataclass

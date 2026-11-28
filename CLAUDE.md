@@ -34,7 +34,7 @@
 .venv/bin/obs-autocrop apply|verify [--mode bbox|perspective]|layout [--anchor A]|perspective status|install|reinstall|on|off|remove|restore [FILE|--list]   # OBS 起動中。変更系は確認あり（--yes で省略）
 .venv/bin/obs-autocrop run [--no-launch] [--write] [--no-verify] [--no-layout] [--no-adjust] [--transition|--no-transition]   # 統合フロー（OBS 終了中から。既定では OBS を起動し、最後に微調整モード）
 .venv/bin/obs-autocrop adjust   # 微調整モード（x+2 / w-10 / set X Y W H / reset / save / q）
-.venv/bin/obs-autocrop gui [--mock]   # GUI（Phase 3、作成中。3-2 時点では設定・状態の表示のみ）。--mock は画面モック（OBS・カメラに触れない）
+.venv/bin/obs-autocrop gui [--mock]   # GUI（Phase 3、作成中。3-4 時点ではプレビュー・計測・マーカーの生成と OBS の状態表示）。--mock は画面モック（OBS・カメラに触れない）
 .venv/bin/python experiments/e0_inspect.py   # 実環境の検査（読み取り専用）
 .venv/bin/python experiments/e1_websocket.py status|probe --yes|live --yes   # websocket（probe/live は OBS を一時変更）
 .venv/bin/python experiments/e2_scene_file.py inspect|set-device --mode M [--write]|restore BACKUP [--write]|verify   # シーンファイル
@@ -54,7 +54,7 @@ python3 tools/rtmp_sink.py analyze FILE              # 映像ファイルのタ�
 使い方・手動テストの手順は `docs/manual-test.md`（CLI）。Phase 1 の実験スクリプト版は `docs/manual-test-phase1.md`。
 
 ## 現状のメモ（2026-11-28）
-- Phase 1（E0〜E4、射影補正の基礎技術確認 P0〜P3）完了。**Phase 2（CLI `obs-autocrop` と統合フロー、段階 2-1〜2-6）完了（2026-11-23）**。作業ブランチ `work/phase2` は main にマージ済み。Phase 3（PyQt6 の GUI）は計画済み（docs/DESIGN_phase3.md、2026-11-28）。作業ブランチ `work/phase3`、段階 3-1（画面モック `obs-autocrop gui --mock`、デザインレビュー済み）完了。3-2（`app/corners.py`、フレーム画像の保存、verify の期待値、`gui` の起動。読み取りのみ）完了。3-3（`Controller` の状態遷移、`TaskWorker`、`GuiInteraction`、OBS の見張りと自動接続）は実装済み・実機確認待ち。リポジトリは GitHub（`origin` = `demitas1/obs-autocrop`、公開）にもある。
+- Phase 1（E0〜E4、射影補正の基礎技術確認 P0〜P3）完了。**Phase 2（CLI `obs-autocrop` と統合フロー、段階 2-1〜2-6）完了（2026-11-23）**。作業ブランチ `work/phase2` は main にマージ済み。Phase 3（PyQt6 の GUI）は計画済み（docs/DESIGN_phase3.md、2026-11-28）。作業ブランチ `work/phase3`、段階 3-1（画面モック `obs-autocrop gui --mock`、デザインレビュー済み）完了。3-2（`app/corners.py`、フレーム画像の保存、verify の期待値、`gui` の起動。読み取りのみ）完了。3-3（`Controller` の状態遷移、`TaskWorker`、`GuiInteraction`、OBS の見張りと自動接続）完了。3-4（カメラのライブプレビュー → 計測 → 計測結果の表示、マーカーの生成）完了。リポジトリは GitHub（`origin` = `demitas1/obs-autocrop`、公開）にもある。
 - obs-shaderfilter 2.6.1 を `~/.config/obs-studio/plugins/` に導入済み。カメラのソースのフィルタは `[0] Perspective`（`shader_filter`、v1）→ `[1] Crop/Pad` → `[2] Color Correction`（彩度 −0.34）。
 - シーン `Scene` の構成（2026-11-16 ユーザー変更）: 下から `Image: bg: test 1`（背景画像、2 倍、(0,0)）、`Video Capture Device (V4L2)`（配置は下記）。以前のテスト用の `Image` ソースは削除済み（`p0_shaderfilter.py` は `--source` 必須に変更）。
 - OBS は台形補正を適用した状態（2026-11-23、`obs-autocrop run`）: Perspective に行列が有効、Crop/Pad は R（x=753 y=64 w=2142 h=1529）、配置は top-center（(407,0)-(3432,2160)）。状態ファイルは `~/.local/state/obs-autocrop/`（`obs-autocrop restore --list` でスナップショット一覧）。

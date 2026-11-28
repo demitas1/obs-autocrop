@@ -27,6 +27,7 @@ VERDICT_STYLE = {
     "": ("—", "palette(mid)"),
 }
 TABS = ("camera", "measured", "obs", "corners")
+MEASURED_VIEWS = ("計測時の画像（外側の四隅・外接矩形）", "補正の予測（R の範囲）")
 
 
 class StepSpinBox(QSpinBox):
@@ -118,6 +119,22 @@ class MainWindow(QMainWindow):
         v.addLayout(bar)
         v.addWidget(self.obs_view, 1)
 
+        measured_page = QWidget()
+        v = QVBoxLayout(measured_page)
+        v.setContentsMargins(0, 0, 0, 0)
+        bar = QHBoxLayout()
+        self.measured_mode = QComboBox()
+        self.measured_mode.addItems(MEASURED_VIEWS)
+        self.measured_mode.setToolTip("計測時の画像: 外側の四隅（黄）と外接矩形（緑、補正なしのクロップ）。\n"
+                                      "補正の予測: 計測時の画像に台形補正をかけた結果と R（OBS で映す範囲）。")
+        self.measured_mode.currentIndexChanged.connect(lambda _: self.actionTriggered.emit("measured_view"))
+        bar.addWidget(self.measured_mode)
+        bar.addStretch(1)
+        self.measured_info = QLabel("")
+        bar.addWidget(self.measured_info)
+        v.addLayout(bar)
+        v.addWidget(self.measured_view, 1)
+
         corner_page = QWidget()
         v = QVBoxLayout(corner_page)
         v.setContentsMargins(0, 0, 0, 0)
@@ -128,7 +145,7 @@ class MainWindow(QMainWindow):
         v.addWidget(self.corner_editor, 1)
 
         self.tabs.addTab(self.camera_view, "カメラ")
-        self.tabs.addTab(self.measured_view, "計測結果")
+        self.tabs.addTab(measured_page, "計測結果")
         self.tabs.addTab(obs_page, "OBS 出力")
         self.tabs.addTab(corner_page, "台形補正")
         return self.tabs

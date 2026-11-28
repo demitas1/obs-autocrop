@@ -124,12 +124,11 @@ def devices_controls(ctx: Context, args) -> int:
 # ---------------------------------------------------------------- markers
 
 def markers_generate(ctx: Context, args) -> int:
+    from obs_autocrop.app import markers as amk
     from obs_autocrop.vision import markers as vmk
 
     cfg = ctx.cfg(required=False)
     mc = cfg.markers if cfg else None
-    dictionary = vmk.get_dictionary(mc.dictionary if mc else "DICT_4X4_50")
-    ids = list(mc.ids if mc else (0, 1, 2, 3))
     if args.size_mm:
         size = args.size_mm
     elif args.view:
@@ -144,14 +143,11 @@ def markers_generate(ctx: Context, args) -> int:
                     "（これは最小の目安。大きいほどピンぼけや反射に強い）")
     else:
         raise ConfigError("--size-mm N か --view 幅x高さ（mm）を指定してください")
-    spec = vmk.make_spec(dictionary, size, mc.quiet_zone_cells if mc else 2, args.dpi)
     out_dir = Path(args.out) if args.out else ctx.store().root / "markers"
-    files = vmk.save_markers(out_dir, dictionary, ids, spec)
-    ctx.ui.info(f"マーカー: 1 辺 {spec.actual_mm:.2f}mm（要求 {size}mm、{spec.dpi}dpi）、切り取り範囲 "
-                f"{spec.tile_px * 25.4 / spec.dpi:.1f}mm")
-    for k, p in files.items():
-        ctx.ui.info(f"  {k}: {p}")
-    ctx.ui.info("等倍（100%、ページに合わせない）で印刷し、ページ下の 50mm のスケールを定規で確認してください")
+    res = amk.generate(mc, size, args.dpi, out_dir)
+    for line in res.lines():
+        ctx.ui.info(line)
+    ctx.ui.info(amk.PRINT_NOTE)
     return 0
 
 

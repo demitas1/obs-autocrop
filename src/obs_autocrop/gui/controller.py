@@ -4,11 +4,13 @@
 処理は app/ のサービス（ObsSession など）に任せ、OBS への操作はすべて作業スレッドで行う。
 
 段階 3-3: 状態遷移・作業スレッド・確認ダイアログ・OBS の接続（起動中なら自動で接続し、状態を表示）。
-計測・適用などのボタンの処理は 3-4 以降。
+段階 3-4: カメラのライブプレビュー（マーカーの重ね書き）→ 計測 → 計測結果の表示、マーカーの生成。
+適用などの OBS への操作は 3-5 以降。
 """
 
 from __future__ import annotations
 
+import time
 from pathlib import Path
 from typing import Callable
 
@@ -16,17 +18,21 @@ import cv2
 from PyQt6.QtCore import QTimer
 from PyQt6.QtWidgets import QMessageBox
 
+from obs_autocrop.app import markers as amk
 from obs_autocrop.app.corners import current_quad
 from obs_autocrop.app.errors import ConsistencyError, exit_code
+from obs_autocrop.app.live import LiveInfo, LivePreview
+from obs_autocrop.app.measure import Measurer, MeasureResult
 from obs_autocrop.app.session import ObsSession, ObsStatus, connect
 from obs_autocrop.app.settings import AppConfig, CropMode
 from obs_autocrop.app.store import MeasurementRecord, StateStore, StoreError
+from obs_autocrop.cli import render
 from obs_autocrop.gui import dialogs
 from obs_autocrop.gui.interaction import GuiInteraction
 from obs_autocrop.gui.main_window import ANCHOR_LABELS, MainWindow
-from obs_autocrop.gui.preview import GREEN, YELLOW, Overlay
+from obs_autocrop.gui.preview import CYAN, GREEN, RED, YELLOW, Overlay
 from obs_autocrop.gui.state import State
-from obs_autocrop.gui.workers import TaskRunner
+from obs_autocrop.gui.workers import CameraPreviewWorker, TaskRunner
 
 CONNECTED_STATES = (State.CONNECTED, State.EDITING_CORNERS)
 OBS_POLL_MS = 2000
@@ -46,6 +52,12 @@ class Controller:
         self.obs_status: ObsStatus | None = None
         self.connecting = False
         self.last_snapshot: Path | None = None
+        self.camera: CameraPreviewWorker | None = None
+        self._after_camera: Callable | None = None
+        self._camera_error: BaseException | None = None
+        self._frame_times: list[float] = []
+        self.live_fps = 5.0
+        self._frame_img = None
         self.policy = dialogs.ConfirmPolicy()
         self.ui = GuiInteraction(win, self.policy)
         self.ui.logged.connect(win.log)
@@ -135,24 +147,56 @@ class Controller:
         w.set_status(measurement=f"{rec.timestamp}{'（' + rec.label + '）' if rec.label else ''}"
                      + (f"  R {r.w}×{r.h}" if r else f"  外接矩形 {rec.bbox.w}×{rec.bbox.h}"))
         w.set_crop(rec.crop_for(self.cfg.mode) if (r or not self.perspective) else rec.bbox, rec.frame_size)
-        img_path = rec.images.get("frame") or rec.images.get("overlay")
-        img = cv2.imread(img_path) if img_path and Path(img_path).exists() else None
+        img = self._read_image(rec, "frame") if rec.images.get("frame") else self._read_image(rec, "overlay")
         if img is None:
+            w.measured_view.set_image(None)
+            w.measured_view.set_overlays([])
+            w.measured_view.set_badge("")
+            w.measured_info.setText("")
             w.log("計測時の画像がありません（計測し直すと表示されます）", "warn")
             return
-        w.measured_view.set_image(img)
-        quad = current_quad(rec) if rec.perspective else [
-            tuple(rec.markers["corners"][str(rec.markers["positions"][p])])
-            for p in ("top-left", "top-right", "bottom-right", "bottom-left")]
-        b = rec.bbox
-        w.measured_view.set_overlays([Overlay("poly", quad, YELLOW, 2, "外側の四隅"),
-                                      Overlay("rect", [(b.x, b.y), (b.x + b.w, b.y + b.h)], GREEN, 2,
-                                              "外接矩形（補正なし）")])
-        w.measured_view.set_badge(f"計測 {rec.timestamp}")
+        self._frame_img = img
+        self.show_measured_view()
         if rec.perspective and rec.images.get("frame"):
             w.corner_editor.set_image(img)
-            w.corner_editor.set_corners(quad)
+            w.corner_editor.set_corners(current_quad(rec))
             w.corner_editor.rect_r = ((r.x, r.y), (r.x + r.w, r.y + r.h))
+
+    @staticmethod
+    def _read_image(rec: MeasurementRecord, key: str):
+        path = rec.images.get(key)
+        return cv2.imread(path) if path and Path(path).exists() else None
+
+    def show_measured_view(self) -> None:
+        """計測結果のタブ: 計測時の画像（四隅・外接矩形）か、補正の予測（R）を表示する。"""
+        rec, w = self.record, self.win
+        if rec is None or self._frame_img is None:
+            return
+        b, r = rec.bbox, rec.perspective_rect
+        if w.measured_mode.currentIndex() == 1:
+            sim = self._read_image(rec, "rectified_sim") if r else None
+            if sim is None:
+                w.measured_view.set_image(None)
+                w.measured_view.set_overlays([])
+                w.measured_info.setText("補正の予測の画像がありません（台形補正を計算できなかったか、古い計測結果）")
+                return
+            w.measured_view.set_image(sim)
+            w.measured_view.set_overlays([Overlay("rect", [(r.x, r.y), (r.x + r.w, r.y + r.h)], CYAN, 2,
+                                                  f"R（OBS で映す範囲）{r.w}×{r.h}")])
+            pr = rec.prediction or {}
+            w.measured_info.setText("予測（補正後に再検出）: " + (pr["error"] if "error" in pr else
+                                    f"四隅のずれ 最大 {pr.get('max_err', float('nan')):.2f}px（{pr.get('verdict', '—')}）"))
+        else:
+            quad = current_quad(rec) if rec.perspective else [
+                tuple(rec.markers["corners"][str(rec.markers["positions"][p])])
+                for p in ("top-left", "top-right", "bottom-right", "bottom-left")]
+            w.measured_view.set_image(self._frame_img)
+            w.measured_view.set_overlays([Overlay("poly", quad, YELLOW, 2, "外側の四隅"),
+                                          Overlay("rect", [(b.x, b.y), (b.x + b.w, b.y + b.h)], GREEN, 2,
+                                                  "外接矩形（補正なし）")])
+            w.measured_info.setText(f"外接矩形 x={b.x} y={b.y} w={b.w} h={b.h}"
+                                    + (f"  R {r.w}×{r.h}" if r else ""))
+        w.measured_view.set_badge(f"計測 {rec.timestamp}")
 
     def show_obs_status(self, st: ObsStatus) -> None:
         self.obs_status = st
@@ -223,16 +267,152 @@ class Controller:
     def shutdown(self) -> None:
         self.poll.stop()
         self.ui.cancel.set()
+        if self.camera is not None:
+            self._after_camera = None
+            self.camera.stop()
+            self.camera.wait(5000)
         self.disconnect_obs()
         self.runner.shutdown()
 
     # ------------------------------------------------------------ 操作
 
     def on_action(self, name: str) -> None:
-        if name == "open_state_dir":
+        if name == "preview":
+            if self.camera is not None:
+                self.stop_preview()
+            else:
+                self.start_preview()
+        elif name == "measure":
+            self.measure()
+        elif name == "measured_view":
+            self.show_measured_view()
+        elif name == "markers":
+            self.generate_markers()
+        elif name == "open_state_dir":
             QMessageBox.information(self.win, "状態ファイルの場所",
                                     f"{self.store.root}\n（最新の計測結果、履歴、スナップショット、画像、ログ）")
         elif name == "help":
             QMessageBox.information(self.win, "使い方", "docs/manual-test.md を参照してください。")
         else:
-            self.win.log(f"「{name}」は段階 3-4 以降で組み込みます", "warn")
+            self.win.log(f"「{name}」は段階 3-5 以降で組み込みます", "warn")
+
+    # ------------------------------------------------------------ カメラのプレビュー
+
+    def start_preview(self) -> None:
+        if self.camera is not None or self.runner.busy:
+            return
+        if self.platform.obs_process.is_running():
+            self.win.log("OBS が起動中のため、カメラを開けません（OBS を終了してからプレビュー・計測します）", "warn")
+            self.set_state(self.idle_state())
+            return
+        self._camera_error = None
+        self._frame_times = []
+        cam = CameraPreviewWorker(LivePreview(self.cfg, self.platform, self.store, self.ui, fps=self.live_fps))
+        cam.frame_ready.connect(self.on_live_frame)
+        cam.failed.connect(self.on_preview_failed)
+        cam.finished.connect(self.on_preview_finished)
+        self.camera = cam
+        self.set_state(State.PREVIEWING)
+        self.win.show_tab("camera")
+        cam.start()
+
+    def stop_preview(self, then: Callable | None = None) -> None:
+        """プレビューを止める。カメラを解放したあと（スレッドの終了後）に then を呼ぶ。"""
+        if self.camera is None:
+            if then:
+                then()
+            return
+        self._after_camera = then
+        self.camera.stop()
+
+    def on_live_frame(self, img, info: LiveInfo) -> None:
+        if self.camera is None:
+            return
+        now = time.monotonic()
+        self._frame_times = [t for t in self._frame_times if now - t < 2.0] + [now]
+        fps = (len(self._frame_times) - 1) / (now - self._frame_times[0]) if len(self._frame_times) > 1 else 0.0
+        v, s = self.win.camera_view, info.scale
+        v.set_image(img)
+        ovs = []
+        for mid, cs in info.markers.items():
+            color = GREEN if mid in info.ids and len(cs) == 1 else RED
+            for c in cs:
+                ovs.append(Overlay("poly", [(x * s, y * s) for x, y in c], color, 2, f"ID {mid}"))
+        if info.quad:
+            ovs.append(Overlay("poly", [(x * s, y * s) for x, y in info.quad], YELLOW, 2, "外側の四隅"))
+            ovs.append(Overlay("points", [(x * s, y * s) for x, y in info.quad], YELLOW, 3))
+        v.set_overlays(ovs)
+        ok = "  計測できます" if info.ready else ""
+        v.set_badge(f"ライブ {fps:.1f}fps  {info.summary()}{ok}")
+
+    def on_preview_failed(self, exc: BaseException) -> None:
+        self._camera_error = exc
+
+    def on_preview_finished(self) -> None:
+        cam, self.camera = self.camera, None
+        if cam is not None:
+            cam.deleteLater()
+        self.win.camera_view.set_badge("停止中")
+        then, self._after_camera = self._after_camera, None
+        err, self._camera_error = self._camera_error, None
+        if err is not None:
+            self.set_state(self.idle_state())
+            self.show_error(err)
+            return
+        if then:
+            then()
+        elif self.state == State.PREVIEWING:
+            self.set_state(self.idle_state())
+            self.win.log("カメラのプレビューを止めました（カメラは解放済み）")
+
+    # ------------------------------------------------------------ 計測
+
+    def measure(self, runs: int = 1, label: str = "") -> None:
+        """プレビュー中なら止めてカメラを解放してから計測する（作業スレッド）。"""
+        if self.camera is not None:
+            self.win.log("プレビューを止めて、カメラを解放してから計測します")
+            self.stop_preview(then=lambda: self.measure(runs, label))
+            return
+        back = self.idle_state()
+        m = Measurer(self.cfg, self.platform, self.store, self.ui)
+        self.win.log("計測を始めます")
+        self.run(lambda: m.measure(runs, label), busy=State.MEASURING, back=back, done=self.on_measured,
+                 message=f"計測中…（{self.cfg.measure.measure_frames} フレーム）")
+
+    def on_measured(self, res: MeasureResult) -> None:
+        self.record = res.record
+        self.win.measured_mode.blockSignals(True)
+        self.win.measured_mode.setCurrentIndex(0)
+        self.win.measured_mode.blockSignals(False)
+        self.show_record(res.record)
+        for line in render.measurement(res).splitlines():
+            level = "warn" if line.startswith("WARN") else "info"
+            self.win.log(line, level)
+        pr = res.record.prediction or {}
+        if res.record.perspective is not None and "error" not in pr:
+            self.win.log(f"計測しました（補正の予測 {pr.get('verdict', '—')}）", "ok")
+        else:
+            self.win.log("計測しました（台形補正は計算できませんでした。警告を確認してください）"
+                         if self.perspective and res.record.perspective is None else "計測しました",
+                         "warn" if self.perspective and res.record.perspective is None else "ok")
+        self.set_state(State.MEASURED)
+        self.win.show_tab("measured")
+
+    # ------------------------------------------------------------ マーカーの生成
+
+    def generate_markers(self) -> None:
+        dlg = dialogs.MarkersDialog(self.win, str(self.store.root / "markers"))
+        if not dlg.exec():
+            return
+        size, dpi, out = dlg.size_mm.value(), dlg.dpi.value(), Path(dlg.out.text()).expanduser()
+        self.make_markers(size, dpi, out)
+
+    def make_markers(self, size_mm: float, dpi: int, out_dir: Path) -> None:
+        def done(res: amk.MarkersResult) -> None:
+            for line in res.lines():
+                self.win.log(line)
+            self.win.log(amk.PRINT_NOTE, "ok")
+            self.set_state(back)
+        back = self.state
+        self.run(lambda: amk.generate(self.cfg.markers, size_mm, dpi, out_dir), done=done, back=back,
+                 message="マーカーを作成しています…")
