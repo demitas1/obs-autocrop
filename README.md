@@ -97,6 +97,15 @@ python3 tools/rtmp_sink.py analyze FILE
 .venv/bin/python tools/fix_scale_ref.py --write    # 書き込む
 ```
 
+生成済みの PDF（4 枚のマーカー、A4 横・B4 横の四隅に置いたシート）は [markers/](markers/)。
+
+`tools/corner_sheets.py`: 対象の範囲（A4 横・B4 横など）の四隅にマーカーを置いた印刷用 PDF。各マーカーの黒枠の外側の角が範囲の角にちょうど来る。マーカーの白い余白が範囲の外にはみ出すため、範囲より大きな用紙（既定 A3 横）に印刷する。縦横の 100mm のスケールで印刷倍率を確認する。
+
+```sh
+.venv/bin/python tools/corner_sheets.py                                  # A4 横・B4 横（JIS）を A3 横に、30mm
+.venv/bin/python tools/corner_sheets.py --area A4 --page A3 --size-mm 25  # 出力先は ~/.local/state/obs-autocrop/markers/
+```
+
 ## ライセンス
 
 GPL-3.0-or-later（[LICENSE](LICENSE)）。

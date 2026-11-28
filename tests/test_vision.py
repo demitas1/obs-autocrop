@@ -246,3 +246,30 @@ def test_pad_detects_markers_touching_frame_edge():
     m, dets = measure([f], make_detector(), min_valid=1, pad_px=32)
     assert m.crop == CropRect(0, 0, 1700, 900)
     assert all(-1 < v < 0 for v in dets[0][0][0][0])  # 座標は元の画像に戻っている（左上の角 ≈ (-0.5, -0.5)）
+
+
+@pytest.mark.parametrize("area,page", [((297.0, 210.0), (420.0, 297.0)), ((364.0, 257.0), (420.0, 297.0))])
+def test_corner_sheet_outer_corners_are_area_corners(area, page):
+    """四隅に置いたシート: 検出した外側の角（画素中心）が、範囲の角（画素の境界）から 0.5px 内側に来る。"""
+    from obs_autocrop.vision import markers as vmk
+    from obs_autocrop.vision.detect import make_detector, measure
+    dictionary = vmk.get_dictionary("DICT_4X4_50")
+    spec = vmk.make_spec(dictionary, 30, 2, dpi=150)                          # テストは 150dpi で軽く
+    img = np.array(vmk.render_corner_sheet(dictionary, [0, 1, 2, 3], spec, area, page))
+    pw, ph = (round(vmk.mm_to_px(v, 150)) for v in page)
+    aw, ah = (round(vmk.mm_to_px(v, 150)) for v in area)
+    assert img.shape == (ph, pw)
+    ax0, ay0 = (pw - aw) // 2, (ph - ah) // 2
+    want = {"top-left": (ax0 - 0.5, ay0 - 0.5), "top-right": (ax0 + aw - 0.5, ay0 - 0.5),
+            "bottom-right": (ax0 + aw - 0.5, ay0 + ah - 0.5), "bottom-left": (ax0 - 0.5, ay0 + ah - 0.5)}
+    m, _ = measure([cv2.cvtColor(img, cv2.COLOR_GRAY2BGR)], make_detector(), (0, 1, 2, 3), min_valid=1)
+    for pos, i in m.positions.items():
+        assert np.allclose(m.corners[i], want[pos], atol=0.3), (pos, m.corners[i], want[pos])
+
+
+def test_corner_sheet_rejects_too_small_page():
+    from obs_autocrop.vision import markers as vmk
+    dictionary = vmk.get_dictionary("DICT_4X4_50")
+    with pytest.raises(ValueError):
+        vmk.render_corner_sheet(dictionary, [0, 1, 2, 3], vmk.make_spec(dictionary, 30, dpi=100),
+                                (297.0, 210.0), (297.0, 210.0))              # 余白がはみ出す
