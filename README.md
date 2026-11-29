@@ -24,9 +24,10 @@ obs-autocrop gui --mock   # 画面だけ（OBS・カメラ・設定ファイル�
 どのディレクトリからでも起動できるコマンド `obs-autocrop-gui` を入れる場合（既定の置き場所は `~/.local/bin`）:
 
 ```sh
-./install.sh                     # .venv に '.[gui]' を入れ、~/.local/bin/obs-autocrop-gui を置く
+./install.sh                     # .venv に '.[gui]' を入れ、~/.local/bin/obs-autocrop-gui とランチャー・アイコンを置く
 ./install.sh --bin-dir DIR       # 置き場所を変える。--config FILE で設定ファイル（既定はリポジトリの config.toml）
-./install.sh --uninstall         # 起動用のスクリプトを消す（.venv は残す）
+./install.sh --no-desktop        # アプリの一覧に出すランチャー（~/.local/share/applications）とアイコンは置かない
+./install.sh --uninstall         # 起動用のスクリプト・ランチャー・アイコンを消す（.venv は残す）
 obs-autocrop-gui [--mock]        # 起動（OBS_AUTOCROP_CONFIG で設定ファイルを一時的に変えられる）
 ```
 
@@ -107,6 +108,12 @@ python3 tools/rtmp_sink.py analyze FILE
 ```
 
 生成済みの PDF（4 枚のマーカー、A4 横・B4 横の四隅に置いたシート）は [markers/](markers/)。
+
+`tools/make_icon.py`: アプリのアイコン（`src/obs_autocrop/gui/resources/obs-autocrop.svg`）を、Inkscape で編集した SVG（既定 [`assets/aruco-corners.svg`](assets/aruco-corners.svg)）から作る。図形だけを取り出し、編集情報を除いて書き出し、元と描画が一致するか確かめる。
+
+```sh
+.venv/bin/python tools/make_icon.py [SRC]
+```
 
 `tools/corner_sheets.py`: 対象の範囲（A4 横・B4 横など）の四隅にマーカーを置いた印刷用 PDF。各マーカーの黒枠の外側の角が範囲の角にちょうど来る。マーカーの白い余白が範囲の外にはみ出すため、範囲より大きな用紙（既定 A3 横）に印刷する。縦横の 100mm のスケールで印刷倍率を確認する。
 

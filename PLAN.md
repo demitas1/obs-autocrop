@@ -821,8 +821,10 @@ obs-autocrop/
 ├── tools/        # 単独で使える検証・保守用ツール
 │   ├── rtmp_sink.py      # ローカル RTMP 受信と映像ファイルの欠落検査（標準ライブラリ + ffmpeg、E1）
 │   ├── fix_scale_ref.py  # キャンバス変更後のシーンアイテムの scale_ref 修正（E2）
-│   └── corner_sheets.py  # 範囲の四隅にマーカーを置いた印刷用 PDF
+│   ├── corner_sheets.py  # 範囲の四隅にマーカーを置いた印刷用 PDF
+│   └── make_icon.py      # アプリのアイコンを assets/ の SVG から作る
 ├── shaders/      {perspective.shader}   # 射影補正（15章）
+├── assets/       {aruco-corners.svg}   # アプリのアイコンの編集用の元ファイル（Inkscape。tools/make_icon.py で gui/resources/ に書き出す）
 ├── markers/      # 生成済みの印刷用マーカー（PDF・PNG。4 枚、A4 横・B4 横の四隅に置いたシート）
 ├── docs/         {manual-test.md, manual-test-gui.md, manual-test-phase1.md, PLAN_perspective.md, install-shaderfilter.md, DESIGN_phase2.md, DESIGN_phase3.md, UI_FLOW_phase3.md}   # 手動テスト手順（CLI・GUI）、射影補正の拡張企画、obs-shaderfilter の導入手順、設計
 ├── tests/        {fixtures/, test_*.py}

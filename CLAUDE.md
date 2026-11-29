@@ -50,6 +50,7 @@ python3 tools/rtmp_sink.py serve [--discard] [--loop]   # 検証用ローカル 
 python3 tools/rtmp_sink.py analyze FILE              # 映像ファイルのタイムスタンプ欠落検査
 .venv/bin/python tools/fix_scale_ref.py [--write]    # キャンバス変更後の scale_ref 修正（OBS 終了中）
 .venv/bin/python tools/corner_sheets.py [--area A4|B4] [--page A3] [--size-mm N]   # 範囲の四隅にマーカーを置いた PDF（範囲より大きな用紙に印刷）
+.venv/bin/python tools/make_icon.py [SRC]   # アプリのアイコン（gui/resources/obs-autocrop.svg）を編集用の SVG（assets/aruco-corners.svg）から作る
 ```
 実験の出力は `experiments/out/`（git 管理外）。
 使い方・手動テストの手順は `docs/manual-test.md`（CLI）と `docs/manual-test-gui.md`（GUI）。Phase 1 の実験スクリプト版は `docs/manual-test-phase1.md`。

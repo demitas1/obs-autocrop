@@ -5,6 +5,15 @@ from __future__ import annotations
 import sys
 from pathlib import Path
 
+APP_ID = "obs-autocrop"      # アプリ名・デスクトップファイル名・アイコン名（install.sh と合わせる）
+ICON_PATH = Path(__file__).parent / "resources" / "obs-autocrop.svg"
+
+
+def app_icon():
+    """アプリのアイコン（SVG）。読めなければ空の QIcon。"""
+    from PyQt6.QtGui import QIcon
+    return QIcon(str(ICON_PATH)) if ICON_PATH.exists() else QIcon()
+
 
 def main(argv: list[str] | None = None, *, mock: bool = False, state_dir: Path | None = None,
          config_path: Path | None = None, platform=None, connect=None, run: bool = True, poll_ms: int = 2000,
@@ -35,6 +44,9 @@ def main(argv: list[str] | None = None, *, mock: bool = False, state_dir: Path |
 
     app = QApplication.instance() or QApplication(sys.argv[:1] + list(argv or []))
     app.setStyle("Fusion")
+    app.setApplicationName(APP_ID)          # X11 の WM_CLASS。.desktop の StartupWMClass と合わせる
+    app.setDesktopFileName(APP_ID)          # Wayland でランチャー（obs-autocrop.desktop）と結び付ける
+    app.setWindowIcon(app_icon())
     win = MainWindow("obs-autocrop（モック）" if mock else "obs-autocrop")
     win._app = app      # QApplication を参照し続ける（run=False で返したときに破棄されないように）
     if mock:

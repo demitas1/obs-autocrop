@@ -271,3 +271,14 @@ def test_corner_editor_keys_follow_screen_when_flipped(win, qtbot):
     qtbot.keyClick(ed, Qt.Key.Key_Right)                                     # 画面で右 = 画像の座標では左
     qtbot.keyClick(ed, Qt.Key.Key_Up)
     assert ed.corners[0] == (x - 1, y + 1)
+
+
+def test_app_icon_and_desktop_name(qtbot, tmp_path):
+    from obs_autocrop.gui.app import APP_ID, ICON_PATH, app_icon
+    from obs_autocrop.gui.app import main as gui_main
+    assert ICON_PATH.exists() and "GPL-3.0-or-later" in ICON_PATH.read_text() and "svgrepo" not in ICON_PATH.read_text()
+    assert not app_icon().pixmap(48, 48).isNull()                            # SVG を描ける
+    win = gui_main(mock=True, state_dir=tmp_path, run=False)
+    qtbot.addWidget(win)
+    app = win._app
+    assert app.applicationName() == APP_ID and app.desktopFileName() == APP_ID and not app.windowIcon().isNull()

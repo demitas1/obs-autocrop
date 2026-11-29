@@ -30,5 +30,8 @@ dev = ["pytest", "pytest-qt"]
 [tool.setuptools.packages.find]
 where = ["src"]
 
+[tool.setuptools.package-data]
+"obs_autocrop.gui" = ["resources/*.svg"]
+
 [tool.pytest.ini_options]
 testpaths = ["tests"]
