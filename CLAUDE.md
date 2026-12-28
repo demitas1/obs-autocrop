@@ -55,11 +55,13 @@ python3 tools/rtmp_sink.py analyze FILE              # 映像ファイルのタ�
 実験の出力は `experiments/out/`（git 管理外）。
 使い方・手動テストの手順は `docs/manual-test.md`（CLI）と `docs/manual-test-gui.md`（GUI）。Phase 1 の実験スクリプト版は `docs/manual-test-phase1.md`。
 
-## 現状のメモ（2026-11-28）
+## 現状のメモ（2026-12-28）
 - Phase 1（E0〜E4、射影補正の基礎技術確認 P0〜P3）完了。Phase 2（CLI `obs-autocrop` と統合フロー、段階 2-1〜2-6）完了（2026-11-23）。**Phase 3（PyQt6 の GUI `obs-autocrop gui`、段階 3-1〜3-8）完了（2026-11-28）**: 設計 docs/DESIGN_phase3.md、操作の流れの決定 docs/UI_FLOW_phase3.md、使い方 docs/manual-test-gui.md。作業ブランチ `work/phase3` は main にマージ。リポジトリは GitHub（`origin` = `demitas1/obs-autocrop`、公開）にもある。
 - obs-shaderfilter 2.6.1 を `~/.config/obs-studio/plugins/` に導入済み。カメラのソースのフィルタは `[0] Perspective`（`shader_filter`、v1）→ `[1] Crop/Pad` → `[2] Color Correction`（彩度 −0.34）。
 - シーン `Scene` の構成（2026-11-16 ユーザー変更）: 下から `Image: bg: test 1`（背景画像、2 倍、(0,0)）、`Video Capture Device (V4L2)`（配置は下記）。以前のテスト用の `Image` ソースは削除済み（`p0_shaderfilter.py` は `--source` 必須に変更）。
-- OBS は台形補正を適用した状態（2026-11-23、`obs-autocrop run`）: Perspective に行列が有効、Crop/Pad は R（x=753 y=64 w=2142 h=1529）、配置は top-center（(407,0)-(3432,2160)）。状態ファイルは `~/.local/state/obs-autocrop/`（`obs-autocrop restore --list` でスナップショット一覧）。
+- OBS のプロファイルは「Workspace streaming」（表示名は空白入り、フォルダは `basic/profiles/Workspace_streaming/`、キャンバス 3840×2160、Studio モード）。シーンコレクションは「Workspace streaming」（`basic/scenes/Workspace_streaming.json`。2026-12-28 に「Untitled」から名前を変更）。`user.ini` の `Profile=` には表示名、`ProfileDir=` にフォルダ名を書く（フォルダ名を `Profile=` に書くと OBS は 1920×1080 の新しいプロファイルを作る）。シーンコレクションはプロファイルの間で共有されるので、キャンバスの大きさが違う用途には、プロファイルとあわせてシーンコレクションも新しく作る。
+- OBS は台形補正を適用した状態（2026-12-28 19:58、`obs-autocrop` の計測・適用）: Perspective に行列が有効、Crop/Pad は R（x=552 y=184 w=2457 h=1664）、配置は top-center（(325,0)-(3514,2160)）。状態ファイルは `~/.local/state/obs-autocrop/`（`obs-autocrop restore --list` でスナップショット一覧）。
+- 2026-12-28: 別の用途の新しいプロファイル（1920×1080）の作成とあわせて共有のシーンコレクションが 1080 用に作り変えられ、射影補正のフィルタが消えた。同日 19:35 の設定ファイルの外部バックアップから戻し、そのプロファイルは削除した。シーンコレクションの控え（OBS が開かない、読み取り専用）は `~/.local/state/obs-autocrop/backups/scene-collections/`（README.txt に中身と戻し方）、復旧の記録は `backups/20261228-restore/`。
 - `config.toml` の `[perspective]` は `aspect_source = "markers"`。`target_mm = [250, 174]` は 1 回目の P3 の板の寸法で、今の対象面とは違う（照合の警告が出る。更新か削除）。
 - カメラのフォーカスはオートのまま。計測時と OBS の使用時でピントが変わると像の大きさが 0.2〜0.3% 変わり、レンズ歪みもわずかに変わる。`verify` はこれを `OK_SCALED`（倍率差 0.5% 以内、残差 2px 以内）として許容する（PLAN.md 13章・7.3、設計書 6.1）。
 - 未決定事項:
